@@ -52,6 +52,11 @@ const SENSITIVE_FIELD_NAMES = new Set([
   "secret",
   "apikey",
   "api_key",
+  "api-key",
+  "x-api-key",
+  "proxy-authorization",
+  "clientsecret",
+  "client_secret",
   "token",
   "accesstoken",
   "access_token",
@@ -126,6 +131,9 @@ export class PrivacyFilter {
     if (typeof obj === "string") {
       return this.filterString(obj) as unknown as T;
     }
+
+    if (typeof obj === "bigint") return String(obj) as T;
+    if (obj instanceof Date) return obj;
 
     if (typeof obj !== "object") {
       return obj;

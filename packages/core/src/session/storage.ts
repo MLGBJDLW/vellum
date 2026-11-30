@@ -11,11 +11,13 @@
  * @module @vellum/core/session/storage
  */
 
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import * as zlib from "node:zlib";
+import lockfile from "proper-lockfile";
 import { z } from "zod";
 import {
   type Session,
@@ -309,6 +311,20 @@ interface SessionIndexData {
   preservedEntries: Map<string, unknown>;
 }
 
+// Serialize callers in this process in arrival order. The directory lock
+// covers independent CLI processes and expires after a crashed owner.
+const pendingWrites = new Map<string, Promise<unknown>>();
+
+async function atomicWrite(file: string, content: string | Buffer): Promise<void> {
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(temporary, content, { flag: "wx", mode: 0o600 });
+    await fs.rename(temporary, file);
+  } finally {
+    await fs.rm(temporary, { force: true });
+  }
+}
+
 /**
  * Manages session storage on disk with index-based lookups.
  *
@@ -334,7 +350,7 @@ export class StorageManager {
   private index: Map<string, SessionMetadata>;
 
   /** Unsupported records stay on disk until their ID is explicitly repaired or removed. */
-  private readonly preservedIndexEntries: Map<string, unknown>;
+  private preservedIndexEntries: Map<string, unknown>;
 
   /**
    * Private constructor - use StorageManager.create() factory method.
@@ -415,7 +431,10 @@ export class StorageManager {
    * @param config - Storage configuration
    * @returns Map of session IDs to metadata
    */
-  private static async loadIndexFromDisk(config: StorageConfig): Promise<SessionIndexData> {
+  private static async loadIndexFromDisk(
+    config: StorageConfig,
+    strict = false
+  ): Promise<SessionIndexData> {
     const indexPath = path.join(config.basePath, config.indexFileName);
 
     try {
@@ -426,7 +445,13 @@ export class StorageManager {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         return { entries: new Map(), preservedEntries: new Map() };
       }
-      // Log but don't throw for parse errors - start fresh
+      if (strict)
+        throw StorageError.io(
+          `Cannot update unreadable session index ${indexPath}`,
+          error instanceof Error ? error : undefined,
+          indexPath
+        );
+      // Read-only listing remains available when the index needs repair.
       console.warn(`Failed to parse index file at ${indexPath}, starting fresh:`, error);
       return { entries: new Map(), preservedEntries: new Map() };
     }
@@ -453,6 +478,35 @@ export class StorageManager {
     return { entries: index, preservedEntries };
   }
 
+  private async mutate<T>(operation: () => Promise<T>): Promise<T> {
+    const directory = path.resolve(this.config.basePath);
+    const key = process.platform === "win32" ? directory.toLowerCase() : directory;
+    const previous = pendingWrites.get(key);
+    const write = (previous ?? Promise.resolve())
+      .catch(() => {})
+      .then(async () => {
+        const release = await lockfile.lock(directory, {
+          lockfilePath: path.join(directory, ".session-write.lock"),
+          stale: 30_000,
+          retries: { retries: 100, factor: 1.2, minTimeout: 10, maxTimeout: 500, randomize: true },
+        });
+        try {
+          const fresh = await StorageManager.loadIndexFromDisk(this.config, true);
+          this.index = fresh.entries;
+          this.preservedIndexEntries = fresh.preservedEntries;
+          return await operation();
+        } finally {
+          await release();
+        }
+      });
+    pendingWrites.set(key, write);
+    try {
+      return await write;
+    } finally {
+      if (pendingWrites.get(key) === write) pendingWrites.delete(key);
+    }
+  }
+
   /**
    * Saves current index to disk.
    *
@@ -470,9 +524,7 @@ export class StorageManager {
     );
 
     // Write atomically: write to temp file, then rename
-    const tempPath = `${indexPath}.tmp`;
-    await fs.writeFile(tempPath, serialized, "utf-8");
-    await fs.rename(tempPath, indexPath);
+    await atomicWrite(indexPath, serialized);
   }
 
   /**
@@ -492,7 +544,7 @@ export class StorageManager {
    */
   async getIndex(): Promise<Map<string, SessionMetadata>> {
     // Return a copy to prevent external mutation
-    return new Map(this.index);
+    return (await StorageManager.loadIndexFromDisk(this.config)).entries;
   }
 
   /**
@@ -512,6 +564,10 @@ export class StorageManager {
    * ```
    */
   async updateIndex(metadata: SessionMetadata): Promise<void> {
+    return this.mutate(() => this.updateIndexLocked(metadata));
+  }
+
+  private async updateIndexLocked(metadata: SessionMetadata): Promise<void> {
     this.preservedIndexEntries.delete(metadata.id);
     this.index.set(metadata.id, metadata);
     await this.saveIndex();
@@ -531,6 +587,10 @@ export class StorageManager {
    * ```
    */
   async removeFromIndex(sessionId: string): Promise<void> {
+    return this.mutate(() => this.removeFromIndexLocked(sessionId));
+  }
+
+  private async removeFromIndexLocked(sessionId: string): Promise<void> {
     const removedValid = this.index.delete(sessionId);
     const removedPreserved = this.preservedIndexEntries.delete(sessionId);
     if (removedValid || removedPreserved) {
@@ -567,10 +627,13 @@ export class StorageManager {
    * ```
    */
   async save(session: Session): Promise<void> {
+    return this.mutate(() => this.saveLocked(session));
+  }
+
+  private async saveLocked(session: Session): Promise<void> {
     const sessionId = session.metadata.id;
     const extension = this.config.compressionEnabled ? ".json.gz" : ".json";
     const filePath = path.join(this.config.basePath, `${sessionId}${extension}`);
-    const tempPath = `${filePath}.tmp`;
 
     try {
       // Serialize session to JSON
@@ -600,15 +663,13 @@ export class StorageManager {
 
       // Atomic write: write to temp file, then rename
       try {
-        await fs.writeFile(tempPath, data);
-        await fs.rename(tempPath, filePath);
+        await atomicWrite(filePath, data);
+        // A compression setting change must not leave a stale, preferred .gz copy.
+        const oldExtension = this.config.compressionEnabled ? ".json" : ".json.gz";
+        await fs.rm(path.join(this.config.basePath, `${sessionId}${oldExtension}`), {
+          force: true,
+        });
       } catch (err) {
-        // Clean up temp file on failure
-        try {
-          await fs.unlink(tempPath);
-        } catch {
-          // Ignore cleanup errors
-        }
         throw StorageError.io(
           `Failed to write session file: ${sessionId}`,
           err instanceof Error ? err : undefined,
@@ -617,10 +678,10 @@ export class StorageManager {
       }
 
       // Update index with session metadata
-      await this.updateIndex(session.metadata);
+      await this.updateIndexLocked(session.metadata);
 
       // Enforce retention policy after saving
-      await this.enforceRetentionPolicy();
+      await this.enforceRetentionPolicyLocked();
     } catch (err) {
       if (err instanceof StorageError) {
         throw err;
@@ -767,6 +828,10 @@ export class StorageManager {
    * ```
    */
   async delete(sessionId: string): Promise<boolean> {
+    return this.mutate(() => this.deleteLocked(sessionId));
+  }
+
+  private async deleteLocked(sessionId: string): Promise<boolean> {
     const gzPath = path.join(this.config.basePath, `${sessionId}.json.gz`);
     const jsonPath = path.join(this.config.basePath, `${sessionId}.json`);
 
@@ -802,7 +867,7 @@ export class StorageManager {
 
     // Remove from index if anything was deleted or if entry exists
     if (deleted || this.index.has(sessionId) || this.preservedIndexEntries.has(sessionId)) {
-      await this.removeFromIndex(sessionId);
+      await this.removeFromIndexLocked(sessionId);
       return true;
     }
 
@@ -866,6 +931,10 @@ export class StorageManager {
    * ```
    */
   async enforceRetentionPolicy(): Promise<number> {
+    return this.mutate(() => this.enforceRetentionPolicyLocked());
+  }
+
+  private async enforceRetentionPolicyLocked(): Promise<number> {
     const sessions = Array.from(this.index.values());
 
     // If within limit, nothing to do
@@ -888,7 +957,7 @@ export class StorageManager {
     let archivedCount = 0;
     for (const session of sessionsToArchive) {
       try {
-        await this.archiveSession(session.id);
+        await this.archiveSessionLocked(session.id);
         archivedCount++;
       } catch (err) {
         // Log but continue archiving other sessions
@@ -955,6 +1024,10 @@ export class StorageManager {
    * ```
    */
   async archiveSession(sessionId: string): Promise<void> {
+    return this.mutate(() => this.archiveSessionLocked(sessionId));
+  }
+
+  private async archiveSessionLocked(sessionId: string): Promise<void> {
     const archivedDir = path.join(this.config.basePath, "archived");
 
     // Ensure archived directory exists
@@ -1009,9 +1082,10 @@ export class StorageManager {
       }
 
       // Write to archived location
-      const tempPath = `${destPath}.tmp`;
-      await fs.writeFile(tempPath, data);
-      await fs.rename(tempPath, destPath);
+      await atomicWrite(destPath, data);
+      await this.updateArchivedIndex(session.metadata);
+      const oldArchive = destPath.endsWith(".gz") ? archivedJsonPath : archivedGzPath;
+      await fs.rm(oldArchive, { force: true });
 
       // Delete original file
       await fs.unlink(sourcePath);
@@ -1027,10 +1101,7 @@ export class StorageManager {
     }
 
     // Remove from active index
-    await this.removeFromIndex(sessionId);
-
-    // Add to archived index
-    await this.updateArchivedIndex(session.metadata);
+    await this.removeFromIndexLocked(sessionId);
   }
 
   /**
@@ -1045,10 +1116,17 @@ export class StorageManager {
     let archivedIndex: Record<string, SessionMetadata> = {};
     try {
       const content = await fs.readFile(archivedIndexPath, "utf-8");
-      archivedIndex = JSON.parse(content);
+      const parsed: unknown = JSON.parse(content);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        throw new Error("Archived session index must be an object");
+      archivedIndex = parsed as Record<string, SessionMetadata>;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-        console.warn(`Failed to parse archived index, starting fresh:`, err);
+        throw StorageError.io(
+          "Cannot update unreadable archived session index",
+          err instanceof Error ? err : undefined,
+          archivedIndexPath
+        );
       }
     }
 
@@ -1056,9 +1134,7 @@ export class StorageManager {
     archivedIndex[metadata.id] = metadata;
 
     // Write back atomically
-    const tempPath = `${archivedIndexPath}.tmp`;
-    await fs.writeFile(tempPath, JSON.stringify(archivedIndex, null, 2), "utf-8");
-    await fs.rename(tempPath, archivedIndexPath);
+    await atomicWrite(archivedIndexPath, JSON.stringify(archivedIndex, null, 2));
   }
 
   /**

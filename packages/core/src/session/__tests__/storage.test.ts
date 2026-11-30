@@ -597,6 +597,24 @@ describe("StorageManager", () => {
   }
 
   describe("save", () => {
+    it("merges independent managers and serializes same-session save/delete", async () => {
+      const first = await StorageManager.create({ basePath: tempDir });
+      const second = await StorageManager.create({ basePath: tempDir, compressionEnabled: false });
+      const a = createTestSession(),
+        b = createTestSession({
+          metadata: createTestMetadata({ id: "123e4567-e89b-12d3-a456-426614174001" }),
+        });
+      await Promise.all([first.save(a), second.save(b)]);
+      expect([...(await second.getIndex()).keys()].sort()).toEqual(
+        [a.metadata.id, b.metadata.id].sort()
+      );
+      b.metadata.title = "Updated";
+      await Promise.all([first.save(b), second.save(b), first.delete(a.metadata.id)]);
+      expect((await first.load(b.metadata.id)).metadata.title).toBe("Updated");
+      expect(await fs.readdir(tempDir)).not.toContain(`${b.metadata.id}.json.gz`);
+      expect([...(await second.getIndex()).keys()]).toEqual([b.metadata.id]);
+    });
+
     it("should save session with compression enabled", async () => {
       const manager = await StorageManager.create({
         basePath: tempDir,
@@ -954,7 +972,7 @@ describe("StorageManager", () => {
       for (let i = 0; i < 3; i++) {
         const session = createTestSession({
           metadata: createTestMetadata({
-            id: `1111111${i}-1111-1111-1111-111111111111`,
+            id: `1111111${i}-1111-4111-8111-111111111111`,
             lastActive: new Date(Date.now() - i * 1000),
           }),
         });

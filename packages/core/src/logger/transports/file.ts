@@ -1,5 +1,6 @@
 import { appendFile } from "node:fs/promises";
 
+import { PrivacyFilter } from "../../privacy/filter.js";
 import type { LogEntry, LogTransport } from "../types.js";
 
 /**
@@ -12,6 +13,8 @@ export interface FileTransportOptions {
   flushInterval?: number;
   /** Maximum buffer size before auto-flush (default: 100) */
   maxBufferSize?: number;
+  /** Bound concurrent backlog when the filesystem is slow or unavailable. */
+  maxPendingEntries?: number;
   /** Error callback for write failures */
   onError?: (error: Error) => void;
 }
@@ -19,17 +22,22 @@ export interface FileTransportOptions {
 /**
  * Format a log entry as a single line string.
  */
+const privacy = new PrivacyFilter();
+
 function formatEntry(entry: LogEntry): string {
   const timestamp = entry.timestamp.toISOString();
   const level = entry.level.toUpperCase().padEnd(5);
-  let line = `[${timestamp}] [${level}] ${entry.message}`;
+  let line = `[${timestamp}] [${level}] ${privacy.filterString(entry.message)}`;
 
   if (entry.context && Object.keys(entry.context).length > 0) {
-    line += ` context=${JSON.stringify(entry.context)}`;
+    line += ` context=${JSON.stringify(privacy.filterObject(entry.context))}`;
   }
 
   if (entry.data !== undefined) {
-    const dataStr = typeof entry.data === "string" ? entry.data : JSON.stringify(entry.data);
+    const dataStr =
+      typeof entry.data === "string"
+        ? privacy.filterString(entry.data)
+        : JSON.stringify(privacy.filterObject(entry.data));
     line += ` data=${dataStr}`;
   }
 
@@ -57,7 +65,10 @@ export class FileTransport implements LogTransport {
   private readonly onError?: (error: Error) => void;
   private buffer: string[] = [];
   private flushTimer: ReturnType<typeof setInterval> | null = null;
-  private flushing = false;
+  private inFlight?: Promise<void>;
+  private readonly maxPendingEntries: number;
+  /** Entries discarded when persistent I/O failures exhausted the pending queue. */
+  droppedEntries = 0;
 
   /** Last error encountered during file write */
   lastError: Error | null = null;
@@ -65,6 +76,7 @@ export class FileTransport implements LogTransport {
   constructor(options: FileTransportOptions) {
     this.path = options.path;
     this.maxBufferSize = options.maxBufferSize ?? 100;
+    this.maxPendingEntries = Math.max(this.maxBufferSize, options.maxPendingEntries ?? 4096);
     this.onError = options.onError;
 
     const flushInterval = options.flushInterval ?? 1000;
@@ -83,6 +95,10 @@ export class FileTransport implements LogTransport {
    */
   log(entry: LogEntry): void {
     const line = formatEntry(entry);
+    if (this.buffer.length >= this.maxPendingEntries) {
+      this.droppedEntries++;
+      return;
+    }
     this.buffer.push(line);
 
     if (this.buffer.length >= this.maxBufferSize) {
@@ -93,27 +109,31 @@ export class FileTransport implements LogTransport {
   /**
    * Flush buffered entries to file.
    */
-  async flush(): Promise<void> {
-    if (this.buffer.length === 0 || this.flushing) {
-      return;
-    }
+  flush(): Promise<void> {
+    if (this.inFlight) return this.inFlight;
+    if (!this.buffer.length) return Promise.resolve();
+    this.inFlight = this.drain().finally(() => {
+      this.inFlight = undefined;
+    });
+    return this.inFlight;
+  }
 
-    this.flushing = true;
-    const entries = this.buffer;
-    this.buffer = [];
-
-    try {
-      const content = `${entries.join("\n")}\n`;
-      await appendFile(this.path, content, "utf-8");
-      this.lastError = null;
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      this.lastError = err;
-      this.onError?.(err);
-      // Re-add entries to buffer on failure (at front)
-      this.buffer = [...entries, ...this.buffer];
-    } finally {
-      this.flushing = false;
+  private async drain(): Promise<void> {
+    while (this.buffer.length) {
+      const entries = this.buffer;
+      this.buffer = [];
+      try {
+        await appendFile(this.path, `${entries.join("\n")}\n`, "utf-8");
+        this.lastError = null;
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error(String(error));
+        this.lastError = err;
+        const pending = entries.concat(this.buffer);
+        this.buffer = pending.slice(0, this.maxPendingEntries);
+        this.droppedEntries += pending.length - this.buffer.length;
+        this.onError?.(err);
+        return;
+      }
     }
   }
 
