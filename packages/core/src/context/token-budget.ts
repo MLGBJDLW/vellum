@@ -48,7 +48,7 @@ const DEFAULT_SYSTEM_RESERVE = 4_000;
  * get proportionally larger reserves to accommodate longer outputs.
  *
  * Rules (per REQ-TOK-001):
- * - ≤64K tokens → 27,000 reserve
+ * - ≤64K tokens → up to 27,000, capped at half the context
  * - 65K-128K tokens → 30,000 reserve
  * - 129K-200K tokens → 40,000 reserve
  * - >200K tokens → max(40,000, 20% of context)
@@ -73,7 +73,7 @@ export function calculateOutputReserve(contextWindow: number): number {
   // Find matching threshold
   for (const threshold of MODEL_RESERVE_THRESHOLDS) {
     if (contextWindow <= threshold.maxContext) {
-      return threshold.reserve;
+      return Math.min(threshold.reserve, Math.floor(contextWindow / 2));
     }
   }
 
@@ -170,7 +170,10 @@ export function calculateTokenBudget(options: TokenBudgetOptions): TokenBudget {
   // 1. If systemPromptTokens provided, use it (actual measurement)
   // 2. Else if systemReserve provided, use it
   // 3. Else use default
-  const effectiveSystemReserve = systemPromptTokens ?? systemReserve ?? DEFAULT_SYSTEM_RESERVE;
+  const effectiveSystemReserve =
+    systemPromptTokens ??
+    systemReserve ??
+    Math.min(DEFAULT_SYSTEM_RESERVE, Math.floor(contextWindow / 8));
 
   // Calculate history budget (per REQ-TOK-002)
   // historyBudget = contextWindow - outputReserve - systemReserve
