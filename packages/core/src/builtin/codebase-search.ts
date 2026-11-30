@@ -1,7 +1,7 @@
 /**
  * Codebase Search Tool
  *
- * Semantic search with ripgrep fallback.
+ * Ranked lexical search over workspace files.
  * Tokenizes natural language queries for effective code search.
  *
  * @module builtin/codebase-search
@@ -549,10 +549,7 @@ export const codebaseSearchTool = defineTool({
       const results: CodebaseSearchResult[] = [];
       const filesSearched = { count: 0 };
 
-      // TODO: Try semantic search first if embeddings available
-      // For now, fall back to token-based search
-      const usedSemanticSearch = false;
-
+  
       const terms = tokens.map(token => ({
         token,
         boundary: new RegExp(`\\b${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i")
@@ -582,7 +579,7 @@ export const codebaseSearchTool = defineTool({
         tokens,
         results: topResults,
         filesSearched: filesSearched.count,
-        usedSemanticSearch,
+        usedSemanticSearch: false,
       });
     } catch (error) {
       if (error instanceof Error) {

@@ -266,48 +266,26 @@ export class GitOperations {
    * }
    * ```
    */
-  async diffNames(hash: string): Promise<Result<DiffNameEntry[], VellumError>> {
+  async diffNames(hash: string, to?: string): Promise<Result<DiffNameEntry[], VellumError>> {
     try {
-      const result = await this.git.raw(["diff", "--cached", "--name-status", "-M", hash, "--"]);
-
+      const revisions = to ? [hash, to] : ["--cached", hash];
+      const result = await this.git.raw(["diff", "--name-status", "-z", "-M", ...revisions, "--"]);
+      const fields = result.split("\0");
       const entries: DiffNameEntry[] = [];
-      const lines = result.trim().split("\n").filter(Boolean);
-
-      for (const line of lines) {
-        // Format: "M\tpath" or "R100\told\tnew" for renames
-        const parts = line.split("\t");
-        if (parts.length < 2) continue;
-
-        const statusCode = parts[0];
-        if (!statusCode) continue;
-
-        // Extract base status (first char, e.g., "R100" -> "R")
-        const status = statusCode.charAt(0) as DiffNameEntry["status"];
-
-        // Handle renames (R) and copies (C) which have old and new paths
-        if ((status === "R" || status === "C") && parts.length >= 3) {
-          const newPath = parts[2];
-          if (newPath) {
-            entries.push({
-              status,
-              path: newPath,
-              oldPath: parts[1],
-            });
-          }
+      for (let index = 0; index < fields.length; ) {
+        const status = fields[index++]?.charAt(0) as DiffNameEntry["status"];
+        const name = fields[index++];
+        if (!status || !name) break;
+        if (status === "R" || status === "C") {
+          const renamed = fields[index++];
+          if (renamed) entries.push({ status, path: renamed, oldPath: name });
         } else {
-          const filePath = parts[1];
-          if (filePath) {
-            entries.push({
-              status,
-              path: filePath,
-            });
-          }
+          entries.push({ status, path: name });
         }
       }
-
       return Ok(entries);
     } catch (error) {
-      return Err(gitOperationFailedError(`git diff-tree ${hash}`, error as Error));
+      return Err(gitOperationFailedError(`git diff ${hash}`, error as Error));
     }
   }
 

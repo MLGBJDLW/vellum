@@ -297,7 +297,7 @@ describe("GitOperations", () => {
 
   describe("diffNames()", () => {
     it("should parse status codes correctly", async () => {
-      mockGit.raw.mockResolvedValue("M\tsrc/file.ts\nA\tsrc/new.ts\nD\tsrc/old.ts");
+      mockGit.raw.mockResolvedValue("M\0src/file.ts\0A\0src/new.ts\0D\0src/old.ts");
       const ops = new GitOperations(testWorkDir);
 
       const result = await ops.diffNames("g".repeat(40));
@@ -312,7 +312,7 @@ describe("GitOperations", () => {
     });
 
     it("should handle renamed files with R status", async () => {
-      mockGit.raw.mockResolvedValue("R100\told/path.ts\tnew/path.ts");
+      mockGit.raw.mockResolvedValue("R100\0old/path.ts\0new/path.ts");
       const ops = new GitOperations(testWorkDir);
 
       const result = await ops.diffNames("h".repeat(40));
@@ -329,7 +329,7 @@ describe("GitOperations", () => {
     });
 
     it("should handle copied files with C status", async () => {
-      mockGit.raw.mockResolvedValue("C100\toriginal.ts\tcopy.ts");
+      mockGit.raw.mockResolvedValue("C100\0original.ts\0copy.ts");
       const ops = new GitOperations(testWorkDir);
 
       const result = await ops.diffNames("i".repeat(40));
@@ -378,9 +378,10 @@ describe("GitOperations", () => {
 
       expect(mockGit.raw).toHaveBeenCalledWith([
         "diff",
-        "--cached",
         "--name-status",
+        "-z",
         "-M",
+        "--cached",
         hash,
         "--",
       ]);

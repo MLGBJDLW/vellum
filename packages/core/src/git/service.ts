@@ -361,7 +361,7 @@ export class GitSnapshotService implements IGitSnapshotService {
     this.logger?.debug("Getting full diff", { from, to });
 
     // Get list of changed files
-    const diffNamesResult = await this.operations.diffNames(from);
+    const diffNamesResult = await this.operations.diffNames(from, to);
     if (!diffNamesResult.ok) {
       return Err(diffNamesResult.error);
     }
