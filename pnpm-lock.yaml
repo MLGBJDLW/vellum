@@ -345,6 +345,9 @@ importers:
       '@vellum/shared':
         specifier: workspace:*
         version: link:../shared
+      acorn:
+        specifier: 8.19.0
+        version: 8.19.0
       chokidar:
         specifier: ^6.0.0
         version: 6.0.0

@@ -47,16 +47,6 @@ export {
   bashParamsSchema,
   bashTool,
 } from "./bash.js";
-// Batch tool execution
-export {
-  type BatchOperationResult,
-  type BatchOutput,
-  type BatchParams,
-  batchParamsSchema,
-  batchTool,
-  getBatchToolRegistry,
-  setBatchToolRegistry,
-} from "./batch.js";
 // Browser automation tools
 export {
   type BrowserOutput,
@@ -338,7 +328,6 @@ export const ALL_BUILTIN_TOOLS = [
   askFollowupQuestionTool,
   attemptCompletionTool,
   bashTool,
-  batchTool,
   browserTool,
   codebaseSearchTool,
   copyFileTool,
@@ -400,7 +389,6 @@ import { applyPatchTool } from "./apply-patch.js";
 import { askFollowupQuestionTool } from "./ask-followup.js";
 import { attemptCompletionTool } from "./attempt-completion.js";
 import { bashTool } from "./bash.js";
-import { batchTool } from "./batch.js";
 import { browserTool } from "./browser.js";
 import { codebaseSearchTool } from "./codebase-search.js";
 import { delegateAgentTool } from "./delegate-agent.js";

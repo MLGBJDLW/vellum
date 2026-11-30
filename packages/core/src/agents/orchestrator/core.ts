@@ -146,6 +146,7 @@ export interface ExecuteTaskOptions {
   onProgress?: (progress: WorkerProgress) => void;
   workerCheckpoint?: WorkerCheckpoint;
   onWorkerCheckpoint?: (checkpoint: WorkerCheckpoint) => Promise<void>;
+  toolMode?: import("../../agent/code-mode.js").ToolMode;
   sessionBudget?: AgentSessionBudget;
   targetAgent?: string;
   signal?: AbortSignal;
@@ -1224,6 +1225,7 @@ class OrchestratorCoreImpl implements OrchestratorCore {
           model: options.model,
           cwd: options.cwd,
           permissionChecker: options.permissionChecker,
+          toolMode: options.toolMode,
           sessionBudget: options.sessionBudget,
         };
         const controller = this.taskControllers.get(handle.id) ?? new AbortController();

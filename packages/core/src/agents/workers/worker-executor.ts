@@ -158,6 +158,7 @@ export interface WorkerExecutionConfig {
   checkpoint?: WorkerCheckpoint;
   onCheckpoint?: (checkpoint: WorkerCheckpoint) => Promise<void>;
   onProgress?: (progress: WorkerProgress) => void;
+  toolMode?: import("../../agent/code-mode.js").ToolMode;
   sessionBudget?: AgentSessionBudget;
   /** Maximum iterations for the agent loop */
   maxIterations?: number;
@@ -335,6 +336,7 @@ export async function executeWorkerTask(
         tokensUsed,
       });
     },
+    toolMode: config?.toolMode,
     sessionBudget: config?.sessionBudget,
     contextManagement: { enabled: true },
     terminationLimits: {

@@ -60,6 +60,7 @@ import {
 import { getToolsForMode } from "../tool/mode-filter.js";
 import type { ToolContext } from "../types/tool.js";
 import { CancellationToken } from "./cancellation.js";
+import { codeModeSurface, runCodeCell, type ToolMode } from "./code-mode.js";
 import {
   type ContextIntegration,
   type ContextManageResult,
@@ -134,6 +135,8 @@ export interface AgentLoopConfig {
   cwd: string;
   /** Project root directory */
   projectRoot?: string;
+  /** Model-facing tool interface. Defaults to traditional function calls. */
+  toolMode?: ToolMode;
   /** Available tools for the agent */
   tools?: ToolDefinition[];
   /** Tool executor for running tools (T014) */
@@ -413,6 +416,7 @@ interface SingleToolCallResult {
   result: string;
   isError: boolean;
   permissionBlocked: boolean;
+  textOutput?: boolean;
 }
 
 /**
@@ -547,6 +551,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
   constructor(config: AgentLoopConfig) {
     super();
     this.config = config;
+    this.logger = config.logger;
     this.state = "idle";
     this.context = createStateContext(config.sessionId);
     this.cancellation = new CancellationToken();
@@ -602,7 +607,6 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     });
 
     // Initialize logger and telemetry (T041, T042)
-    this.logger = config.logger;
     this.llmLogger = config.llmLogger;
     this.telemetryInstrumentor = config.telemetryInstrumentor;
 
@@ -813,7 +817,10 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
   /** Update an idle runtime; a different session ID starts an isolated conversation. */
   updateRuntimeConfig(
     update: Partial<
-      Pick<AgentLoopConfig, "providerType" | "model" | "mode" | "promptBuilder" | "sessionId">
+      Pick<
+        AgentLoopConfig,
+        "providerType" | "model" | "mode" | "promptBuilder" | "sessionId" | "toolMode"
+      >
     >
   ): void {
     if (this.activeRun || !["idle", "terminated", "recovering"].includes(this.state)) {
@@ -1980,12 +1987,24 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         ? this.contextIntegration.getApiMessages(this.messages)
         : this.messages;
       this.streamRequestActive = true;
+      const availableTools = this.getFilteredTools();
+      const agentFilter =
+        this.agentsIntegration?.getState() === "ready"
+          ? this.agentsIntegration.getToolFilter()
+          : undefined;
+      const codeSurface =
+        this.config.toolMode === "code" && availableTools
+          ? codeModeSurface(
+              availableTools.filter((tool) => !agentFilter || agentFilter.isAllowed(tool.name))
+            )
+          : undefined;
       const baseStream = LLM.stream({
+        sessionId: this.config.sessionId,
         providerType: this.config.providerType,
         model: this.config.model,
         messages: toModelMessages(messagesToSend),
         system: systemPrompt,
-        tools: this.getFilteredTools(),
+        tools: codeSurface?.tools ?? availableTools,
         thinking: effectiveThinking,
         abortSignal: this.abortController.signal,
       });
@@ -2135,7 +2154,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         this.transitionTo("terminated");
       } else if (pendingToolCalls.length > 0) {
         this.transitionTo("tool_executing");
-        await this.executeToolCalls(pendingToolCalls);
+        await this.executeToolCalls(pendingToolCalls, codeSurface);
       } else {
         // Pure text response - add assistant message to history
         const finalStreamState = this.streamHandler.getState();
@@ -2431,6 +2450,8 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         name: call.name,
         result: resultContent,
         isError: !executionResult.result.success,
+        textOutput:
+          executionResult.result.success && typeof executionResult.result.output === "string",
         permissionBlocked: false,
       };
     } catch (error) {
@@ -2493,8 +2514,37 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
    * @param toolCalls - Array of tool calls from LLM
    */
   private async executeToolCalls(
-    toolCalls: Array<{ id: string; name: string; input: Record<string, unknown> }>
+    toolCalls: Array<{ id: string; name: string; input: Record<string, unknown> }>,
+    surface?: ReturnType<typeof codeModeSurface>
   ): Promise<void> {
+    const dispatch = async (call: (typeof toolCalls)[number]): Promise<SingleToolCallResult> => {
+      if (surface && !surface.tools.some((tool) => tool.name === call.name)) {
+        return {
+          id: call.id,
+          name: call.name,
+          result: "Tool is unavailable on this interface.",
+          isError: true,
+          permissionBlocked: false,
+        };
+      }
+      if (!surface || call.name !== "code_mode")
+        return this.executeSingleToolCall(call, toolCalls.length === 1);
+      const startedAt = Date.now();
+      this.emit("toolStart", call.id, call.name, call.input);
+      const result = await runCodeCell(call.input.code, surface.nested, (name, input, index) =>
+        this.executeSingleToolCall({ id: `${call.id}.${index + 1}`, name, input }, false)
+      );
+      const completedAt = Date.now();
+      this.emit("toolEnd", call.id, call.name, {
+        callId: call.id,
+        toolName: call.name,
+        timing: { startedAt, completedAt, durationMs: completedAt - startedAt },
+        result: result.isError
+          ? { success: false, error: result.result }
+          : { success: true, output: result.result },
+      });
+      return { id: call.id, name: call.name, ...result };
+    };
     // Collect tool results for adding to message history (T058)
     const toolResults: Array<{
       id: string;
@@ -2553,7 +2603,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
             return;
           }
 
-          const result = await this.executeSingleToolCall(call, toolCalls.length === 1);
+          const result = await dispatch(call);
 
           // Collect result (thread-safe - push is atomic in JS)
           toolResults.push({
@@ -2581,7 +2631,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
           break;
         }
 
-        const result = await this.executeSingleToolCall(call, toolCalls.length === 1);
+        const result = await dispatch(call);
 
         toolResults.push({
           id: result.id,
@@ -2904,6 +2954,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         signal: this.cancellation.signal,
         providerType: this.config.providerType,
         model: signal.model ?? this.config.model,
+        toolMode: this.config.toolMode,
         maxIterations: signal.maxTurns,
         cwd: this.config.cwd,
         sessionBudget: this.config.sessionBudget ?? {

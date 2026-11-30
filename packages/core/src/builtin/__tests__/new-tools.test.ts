@@ -2,7 +2,6 @@
  * Tests for new batch/parallel tools:
  * - glob
  * - read_many_files
- * - batch
  * - multi_edit
  * - insert_at_line
  *
@@ -11,9 +10,7 @@
 
 import * as fs from "node:fs/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ToolRegistry } from "../../tool/registry.js";
 import type { ToolContext } from "../../types/tool.js";
-import { batchTool, setBatchToolRegistry } from "../batch.js";
 import { globTool } from "../glob.js";
 import { insertAtLineTool } from "../insert-at-line.js";
 import { multiEditTool } from "../multi-edit.js";
@@ -236,160 +233,6 @@ describe("readManyFilesTool", () => {
         expect(result.error).toContain("paths");
       }
     });
-  });
-});
-
-// ==============================================================
-// BATCH TOOL TESTS
-// ==============================================================
-describe("batchTool", () => {
-  const mockContext = createMockContext();
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    // Reset registry
-    setBatchToolRegistry(null as unknown as ToolRegistry);
-  });
-
-  describe("definition", () => {
-    it("should have correct name", () => {
-      expect(batchTool.definition.name).toBe("batch");
-    });
-
-    it("should have correct kind", () => {
-      expect(batchTool.definition.kind).toBe("read");
-    });
-  });
-
-  describe("execute", () => {
-    it("should fail if registry not set", async () => {
-      const result = await batchTool.execute(
-        {
-          operations: [{ tool: "read_file", params: { path: "a.ts" } }],
-          concurrency: 1,
-          stopOnError: true,
-        },
-        mockContext
-      );
-
-      expect(result.success).toBe(false);
-      if (!result.success) {
-        expect(result.error).toContain("registry");
-      }
-    });
-
-    it("should execute multiple operations in parallel", async () => {
-      // Create mock registry with typed mock tool
-      const mockReadFile = {
-        definition: {
-          name: "read_file",
-          description: "Test",
-          parameters: {},
-          kind: "read" as const,
-        },
-        execute: vi.fn().mockResolvedValue({
-          success: true,
-          output: { content: "test content" },
-        }),
-      };
-
-      const mockRegistry = {
-        get: vi.fn().mockImplementation((name: string) => {
-          if (name === "read_file") return mockReadFile;
-          return undefined;
-        }),
-        all: vi.fn().mockReturnValue([mockReadFile]),
-        register: vi.fn(),
-        unregister: vi.fn(),
-        has: vi.fn().mockReturnValue(true),
-      } as unknown as ToolRegistry;
-
-      setBatchToolRegistry(mockRegistry);
-
-      const result = await batchTool.execute(
-        {
-          operations: [
-            { tool: "read_file", params: { path: "a.ts" }, id: "file-a" },
-            { tool: "read_file", params: { path: "b.ts" }, id: "file-b" },
-            { tool: "read_file", params: { path: "c.ts" }, id: "file-c" },
-          ],
-          concurrency: 3,
-          stopOnError: true,
-        },
-        mockContext
-      );
-
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.output.results.length).toBe(3);
-        expect(result.output.successCount).toBe(3);
-        expect(result.output.errorCount).toBe(0);
-      }
-    });
-
-    it("should prevent nested batch calls", async () => {
-      const mockBatch = {
-        definition: {
-          name: "batch",
-          description: "Test",
-          parameters: {},
-          kind: "read" as const,
-        },
-        execute: vi.fn(),
-      };
-
-      const mockRegistry: ToolRegistry = {
-        get: vi.fn().mockReturnValue(mockBatch),
-        all: vi.fn().mockReturnValue([mockBatch]),
-        register: vi.fn(),
-        unregister: vi.fn(),
-        has: vi.fn().mockReturnValue(true),
-      } as unknown as ToolRegistry;
-
-      setBatchToolRegistry(mockRegistry);
-
-      const result = await batchTool.execute(
-        {
-          operations: [{ tool: "batch", params: { operations: [] } }],
-          concurrency: 1,
-          stopOnError: true,
-        },
-        mockContext
-      );
-
-      expect(result.success).toBe(false);
-      if (!result.success) {
-        expect(result.error).toContain("nest");
-      }
-    });
-
-    it.each(["switch_workspace", "Switch_Workspace"])(
-      "rejects %s before executing any batch operation",
-      async (name) => {
-        const execute = vi.fn().mockResolvedValue({ success: true, output: {} });
-        const tool = { execute };
-        setBatchToolRegistry({
-          get: (requested: string) =>
-            ["read_file", "switch_workspace"].includes(requested.toLowerCase()) ? tool : undefined,
-        } as unknown as ToolRegistry);
-
-        const result = await batchTool.execute(
-          {
-            operations: [
-              { tool: "read_file", params: { path: "before.txt" } },
-              { tool: name, params: { path: "../other-project" } },
-            ],
-            concurrency: 2,
-            stopOnError: true,
-          },
-          mockContext
-        );
-
-        expect(result.success).toBe(false);
-        if (!result.success) expect(result.error).toContain("switch_workspace alone");
-        expect(execute).not.toHaveBeenCalled();
-      }
-    );
   });
 });
 
