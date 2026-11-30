@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -51,6 +52,7 @@ export class LanguageClient implements LspConnection {
   readonly serverId: string;
   readonly root: string;
   readonly openFiles = new Map<string, number>();
+  private readonly fileHashes = new Map<string, string>();
   readonly diagnosticsCache = new Map<string, readonly Diagnostic[]>();
 
   private readonly options: LanguageClientOptions;
@@ -109,7 +111,9 @@ export class LanguageClient implements LspConnection {
         ...env,
       },
       stdio: "pipe",
-      shell: process.platform === "win32",
+      // Windows package-manager commands may be .cmd shims. Native executables
+      // must receive their original argument vector, including spaces and quotes.
+      shell: process.platform === "win32" && !/\.(?:exe|com)$/i.test(command),
     });
 
     const stdout = this.serverProcess.stdout;
@@ -134,7 +138,8 @@ export class LanguageClient implements LspConnection {
 
     // Capture stderr for better error messages
     this.serverProcess.stderr?.on("data", (chunk: Buffer) => {
-      earlyExitError += chunk.toString();
+      if (!this.initializedInternal)
+        earlyExitError = (earlyExitError + chunk.toString()).slice(-8192);
     });
 
     this.serverProcess.on("exit", (code) => {
@@ -188,8 +193,11 @@ export class LanguageClient implements LspConnection {
   async touchFile(filePath: string): Promise<void> {
     this.ensureReady();
     const uri = pathToFileURL(filePath).toString();
-    const version = (this.openFiles.get(uri) ?? 0) + 1;
     const text = await readFile(filePath, "utf-8");
+    const digest = createHash("sha256").update(text).digest("hex");
+    if (this.fileHashes.get(uri) === digest) return;
+    const version = (this.openFiles.get(uri) ?? 0) + 1;
+    this.diagnosticsCache.delete(uri);
 
     if (!this.openFiles.has(uri)) {
       this.rpcConnection.sendNotification("textDocument/didOpen", {
@@ -208,6 +216,7 @@ export class LanguageClient implements LspConnection {
     }
 
     this.openFiles.set(uri, version);
+    this.fileHashes.set(uri, digest);
   }
 
   async closeFile(filePath: string): Promise<void> {
@@ -218,6 +227,8 @@ export class LanguageClient implements LspConnection {
         textDocument: { uri },
       });
       this.openFiles.delete(uri);
+      this.fileHashes.delete(uri);
+      this.diagnosticsCache.delete(uri);
     }
   }
 
@@ -389,7 +400,7 @@ export class LanguageClient implements LspConnection {
 
     try {
       if (this.initializedInternal) {
-        await this.rpcConnection.sendRequest("shutdown");
+        await this.sendRequest("shutdown", null);
         this.rpcConnection.sendNotification("exit");
       }
     } catch {
@@ -462,7 +473,17 @@ export class LanguageClient implements LspConnection {
 
   private bindNotifications(connection: MessageConnection): void {
     connection.onNotification("textDocument/publishDiagnostics", (params) => {
-      const { uri, diagnostics } = params as { uri: string; diagnostics: Diagnostic[] };
+      const { uri, diagnostics, version } = params as {
+        uri: string;
+        diagnostics: Diagnostic[];
+        version?: number;
+      };
+      if (
+        typeof version === "number" &&
+        this.openFiles.has(uri) &&
+        version !== this.openFiles.get(uri)
+      )
+        return;
       this.diagnosticsCache.set(uri, diagnostics);
       const waiters = this.diagnosticsWaiters.get(uri);
       if (waiters) {

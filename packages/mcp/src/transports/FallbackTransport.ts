@@ -27,6 +27,8 @@ export interface RemoteTransportOptions {
     debug?: (message: string) => void;
     warn: (message: string) => void;
   };
+  /** Run the MCP initialize handshake with a fresh client for each candidate. */
+  connect?: (transport: Transport) => Promise<void>;
   /** Skip Streamable HTTP and go directly to SSE (for testing) */
   skipStreamableHttp?: boolean;
 }
@@ -74,6 +76,7 @@ export async function createRemoteTransport(
 
   const errors: Error[] = [];
 
+  let handshakeFailure = false;
   // Try Streamable HTTP first (unless skipped)
   if (!skipStreamableHttp) {
     try {
@@ -95,6 +98,13 @@ export async function createRemoteTransport(
         }
       );
 
+      try {
+        await options.connect?.(result.transport);
+      } catch (error) {
+        handshakeFailure = true;
+        await result.close();
+        throw error;
+      }
       logger?.debug?.(`[${serverName}] Streamable HTTP transport created successfully`);
 
       return {
@@ -103,6 +113,18 @@ export async function createRemoteTransport(
         close: result.close,
       };
     } catch (error) {
+      // Only protocol negotiation failures justify retrying an initialized request
+      // with legacy SSE. Preserve authentication, network and server errors.
+      if (
+        handshakeFailure &&
+        !(
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          [400, 404, 405].includes(Number(error.code))
+        )
+      )
+        throw error;
       const err = error instanceof Error ? error : new Error(String(error));
       errors.push(err);
       logger?.debug?.(
@@ -132,6 +154,12 @@ export async function createRemoteTransport(
       }
     );
 
+    try {
+      await options.connect?.(result.transport);
+    } catch (error) {
+      await result.close();
+      throw error;
+    }
     logger?.debug?.(`[${serverName}] SSE transport created successfully`);
 
     // Log warning that we're using fallback

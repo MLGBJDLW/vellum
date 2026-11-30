@@ -579,6 +579,22 @@ describe("FallbackTransport", () => {
       );
     });
 
+    it.each([405, 401])("negotiates a rejected initialize handshake (HTTP %i)", async (status) => {
+      const denied = Object.assign(new Error("Initialize rejected"), { code: status });
+      const connect = vi.fn().mockRejectedValueOnce(denied).mockResolvedValueOnce(undefined);
+      const result = createRemoteTransport(
+        { type: "remote", url: "https://mcp.example.com" },
+        { serverName: "legacy", connect }
+      );
+      if (status === 405) {
+        expect((await result).transportType).toBe("sse");
+        expect(connect).toHaveBeenCalledTimes(2);
+      } else {
+        await expect(result).rejects.toBe(denied);
+        expect(connect).toHaveBeenCalledOnce();
+      }
+    });
+
     it("should skip Streamable HTTP when skipStreamableHttp is true", async () => {
       const mockLogger = {
         debug: vi.fn(),

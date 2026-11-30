@@ -424,22 +424,6 @@ export class McpHub implements ConnectionProvider {
    * @param name - Server name to disconnect
    */
   async deleteConnection(name: string): Promise<void> {
-    // Unregister tools from ToolRegistry if available (before lifecycle cleanup)
-    const connection = this.connections.find((c) => c.server.name === name);
-    if (this.toolRegistry && connection?.server.uid) {
-      const unregisteredCount = this.toolRegistry.unregisterMcpTools(connection.server.uid);
-      if (unregisteredCount > 0) {
-        this.emitEvent(
-          "tool:unregistered" as never,
-          {
-            serverName: name,
-            count: unregisteredCount,
-          } as never
-        );
-      }
-    }
-
-    // Delegate to lifecycle for actual cleanup
     await this.lifecycle.deleteConnection(name);
   }
 

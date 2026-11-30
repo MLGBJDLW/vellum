@@ -172,26 +172,39 @@ export class McpServerLifecycle {
     let transport: Transport | undefined;
     let client: Client | undefined;
     try {
-      // Create transport based on config type
-      transport = await this.createTransport(name, config);
-
-      // Create MCP client
-      client = new Client(
-        { name: MCP_CLIENT_NAME, version: this.protocolVersion },
-        { capabilities: {} }
-      );
-
-      // Set up transport error handlers
-      transport.onerror = (error) => {
-        this.handleTransportError(name, error);
+      const connect = async (candidate: Transport) => {
+        client = new Client(
+          { name: MCP_CLIENT_NAME, version: this.protocolVersion },
+          { capabilities: {} }
+        );
+        candidate.onerror = (error) => {
+          if (this.connectionStore?.findConnection(name)?.transport === candidate)
+            this.handleTransportError(name, error);
+        };
+        candidate.onclose = () => {
+          if (this.connectionStore?.findConnection(name)?.transport === candidate)
+            this.handleTransportClose(name);
+        };
+        try {
+          await client.connect(candidate);
+        } catch (error) {
+          await client.close().catch(() => {});
+          throw error;
+        }
       };
-
-      transport.onclose = () => {
-        this.handleTransportClose(name);
-      };
-
-      // Connect client to transport
-      await client.connect(transport);
+      if (config.type === "remote") {
+        const { createRemoteTransport } = await import("./transports/FallbackTransport.js");
+        const result = await createRemoteTransport(config, {
+          serverName: name,
+          authProvider: this.oauthManager?.getProvider(name, config.url),
+          connect,
+        });
+        transport = result.transport;
+      } else {
+        transport = await this.createTransport(name, config);
+        await connect(transport);
+      }
+      if (!client) throw new McpConnectionError("MCP client did not initialize", name);
 
       // Create connection entry
       const connection: McpConnection = {
@@ -297,6 +310,11 @@ export class McpServerLifecycle {
       return;
     }
 
+    if (connection.server.uid) {
+      const count = this.capabilityDiscovery.unregisterServerTools(connection.server.uid);
+      if (count) this.emit("tool:unregistered", { serverName, count });
+    }
+
     // Close transport if it exists and has close method
     if (connection.transport && typeof connection.transport.close === "function") {
       try {
@@ -395,16 +413,6 @@ export class McpServerLifecycle {
         return transport;
       }
 
-      case "remote": {
-        const remoteConfig = config as import("./types.js").McpRemoteConfig;
-        const { createRemoteTransport } = await import("./transports/FallbackTransport.js");
-        const { transport } = await createRemoteTransport(remoteConfig, {
-          serverName: name,
-          authProvider: this.oauthManager?.getProvider(name, remoteConfig.url),
-        });
-        return transport;
-      }
-
       default:
         throw new McpConnectionError(`Unknown transport type: ${configType}`, name);
     }
@@ -431,6 +439,8 @@ export class McpServerLifecycle {
    */
   private handleTransportClose(serverName: string): void {
     const connection = this.connectionStore?.findConnection(serverName);
+    if (connection?.server.uid)
+      this.capabilityDiscovery.unregisterServerTools(connection.server.uid);
     if (connection && connection.server.statusInfo.status !== "failed") {
       connection.server.statusInfo = { status: "disconnected" };
       this.emit("server:status", { serverName, status: { status: "disconnected" } });

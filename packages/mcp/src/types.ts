@@ -460,6 +460,8 @@ export interface McpHubEvents {
   "server:disconnected": { serverName: string };
   /** Server error occurred */
   "server:error": { serverName: string; error: Error };
+  /** Tools removed after a connection is closed. */
+  "tool:unregistered": { serverName: string; count: number };
   /** Tool called */
   "tool:called": { serverName: string; toolName: string; duration: number };
   /** Configuration reloaded */

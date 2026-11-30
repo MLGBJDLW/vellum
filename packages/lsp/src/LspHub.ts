@@ -490,10 +490,6 @@ export class LspHub {
    * In multi-client mode, aggregates and deduplicates results.
    */
   async diagnostics(filePath: string): Promise<MergedDiagnostics> {
-    const cacheKey = `diagnostics:${filePath}`;
-    const cached = this.cache.get(cacheKey);
-    if (cached) return cached as MergedDiagnostics;
-
     const connections = await this.getConnectionsForFile(filePath);
     if (connections.length === 0) {
       return { diagnostics: [], sources: [] };
@@ -531,7 +527,6 @@ export class LspHub {
       sources,
     };
 
-    this.cache.set(cacheKey, result);
     return result;
   }
 

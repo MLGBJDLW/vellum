@@ -580,6 +580,13 @@ export class ToolExecutor {
     this.originalNames.set(normalizedName, name);
   }
 
+  /** Remove a disconnected dynamic tool from execution and case repair. */
+  unregisterTool(name: string): void {
+    const key = name.toLowerCase();
+    this.tools.delete(key);
+    this.originalNames.delete(key);
+  }
+
   /**
    * Get a tool by name (case-insensitive).
    *
