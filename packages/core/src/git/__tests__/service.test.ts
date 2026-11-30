@@ -29,6 +29,8 @@ import type { GitPatch, GitSnapshotConfig } from "../types.js";
  * Creates a mock GitOperations instance.
  */
 function createMockOperations(): {
+  assertWorkspaceParents: Mock;
+  clearIndex: Mock;
   stageAll: Mock;
   writeTree: Mock;
   readTree: Mock;
@@ -40,6 +42,8 @@ function createMockOperations(): {
   getWorkDir: Mock;
 } {
   return {
+    assertWorkspaceParents: vi.fn().mockResolvedValue(undefined),
+    clearIndex: vi.fn().mockResolvedValue(undefined),
     stageAll: vi.fn().mockResolvedValue(Ok(undefined)),
     writeTree: vi.fn().mockResolvedValue(Ok("a".repeat(40))),
     readTree: vi.fn().mockResolvedValue(Ok(undefined)),
