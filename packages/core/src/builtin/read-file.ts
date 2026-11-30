@@ -7,6 +7,7 @@
  * @module builtin/read-file
  */
 
+import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { z } from "zod";
 
@@ -63,6 +64,31 @@ async function checkFileSize(filePath: string): Promise<FileSizeCheckResult> {
       : undefined;
 
   return { ok: true, warning };
+}
+
+/** Count LF delimiters while retaining at most one bounded requested page. */
+async function readLargeRange(path: string, start: number, end: number, signal: AbortSignal) {
+  const chunks: Buffer[] = [];
+  let line = 1;
+  let bytes = 0;
+  for await (const part of createReadStream(path, { signal })) {
+    const chunk = part as Buffer;
+    let pos = 0;
+    while (pos < chunk.length) {
+      const lf = chunk.indexOf(10, pos);
+      const limit = lf < 0 ? chunk.length : lf + 1;
+      if (line >= start && line <= end) {
+        const slice = chunk.subarray(pos, line === end && lf >= 0 ? lf : limit);
+        bytes += slice.length;
+        if (bytes > MAX_FILE_SIZE_BYTES)
+          throw new Error("Requested range is too large. Select fewer lines.");
+        chunks.push(slice);
+      }
+      if (lf >= 0) line++;
+      pos = limit;
+    }
+  }
+  return { totalLines: line, content: Buffer.concat(chunks, bytes).toString("utf8") };
 }
 
 /**
@@ -246,15 +272,6 @@ export const readFileTool = defineTool({
     try {
       // Check file size before reading (T076 - prevent context overflow)
       const sizeCheck = await checkFileSize(resolvedPath);
-      if (!sizeCheck.ok) {
-        return fail(sizeCheck.error);
-      }
-
-      // Read the file
-      const content = await readFile(resolvedPath, { encoding: "utf-8" });
-      const lines = content.split("\n");
-      const totalLines = lines.length;
-
       // Determine effective start/end (lineRange takes precedence)
       let effectiveStart = input.startLine;
       let effectiveEnd = input.endLine;
@@ -268,15 +285,32 @@ export const readFileTool = defineTool({
         effectiveEnd = parsed.end;
       }
 
+      let totalLines: number;
+      let selectedContent: string;
+      if (!sizeCheck.ok) {
+        if (effectiveStart === undefined && effectiveEnd === undefined)
+          return fail(sizeCheck.error);
+        effectiveStart ??= 1;
+        effectiveEnd ??= effectiveStart + 499;
+        const range = await readLargeRange(
+          resolvedPath,
+          effectiveStart,
+          effectiveEnd,
+          ctx.abortSignal
+        );
+        totalLines = range.totalLines;
+        selectedContent = range.content;
+      } else {
+        const lines = (await readFile(resolvedPath, "utf8")).split("\n");
+        totalLines = lines.length;
+        selectedContent = lines.slice((effectiveStart ?? 1) - 1, effectiveEnd).join("\n");
+      }
+
       // Validate and normalize line range
       const lineRange = validateLineRange(effectiveStart, effectiveEnd, totalLines);
       if (!lineRange.ok) {
         return fail(lineRange.error);
       }
-
-      // Extract the requested line range (convert from 1-indexed to 0-indexed)
-      const selectedLines = lines.slice(lineRange.startLine - 1, lineRange.endLine);
-      const selectedContent = selectedLines.join("\n");
 
       // Calculate token estimate for context budgeting
       const estimatedTokens = Math.ceil(selectedContent.length / CHARS_PER_TOKEN);
@@ -291,7 +325,7 @@ export const readFileTool = defineTool({
         startLine: lineRange.startLine,
         endLine: lineRange.endLine,
         estimatedTokens,
-        ...(sizeCheck.warning && { warning: sizeCheck.warning }),
+        ...(sizeCheck.ok && sizeCheck.warning && { warning: sizeCheck.warning }),
         // Pagination hints
         linesRead: { start: lineRange.startLine, end: lineRange.endLine },
         hasMoreLines,

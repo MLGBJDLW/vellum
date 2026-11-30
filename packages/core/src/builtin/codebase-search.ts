@@ -7,10 +7,11 @@
  * @module builtin/codebase-search
  */
 
-import { readdir, readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { lstat, readdir, readFile, stat } from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 
+import { IgnoreManager } from "../context/ignore-manager.js";
 import { defineTool, fail, ok } from "../types/index.js";
 import { validatePath } from "./utils/index.js";
 
@@ -332,21 +333,22 @@ function isBinaryFile(filename: string): boolean {
 /**
  * Calculate relevance score based on token matches
  */
-function calculateScore(content: string, tokens: string[], matchedTokens: Set<string>): number {
+type SearchTerm = { token: string; boundary: RegExp };
+
+function calculateScore(content: string, tokens: SearchTerm[], matchedTokens: Set<string>): number {
   if (tokens.length === 0) return 0;
 
   const contentLower = content.toLowerCase();
   let score = 0;
 
-  for (const token of tokens) {
+  for (const { token, boundary } of tokens) {
     if (contentLower.includes(token)) {
       matchedTokens.add(token);
       // Base score for match
       score += 1;
 
       // Bonus for word boundary matches
-      const wordBoundaryRegex = new RegExp(`\\b${token}\\b`, "i");
-      if (wordBoundaryRegex.test(content)) {
+      if (boundary.test(content)) {
         score += 0.5;
       }
 
@@ -366,14 +368,10 @@ function calculateScore(content: string, tokens: string[], matchedTokens: Set<st
 async function searchFile(
   filePath: string,
   relativePath: string,
-  tokens: string[],
+  tokens: SearchTerm[],
   results: CodebaseSearchResult[],
   maxResults: number
 ): Promise<void> {
-  if (results.length >= maxResults) {
-    return;
-  }
-
   try {
     const content = await readFile(filePath, "utf-8");
     const lines = content.split("\n");
@@ -388,17 +386,16 @@ async function searchFile(
       const score = calculateScore(line, tokens, matched);
 
       if (score > 0) {
+        if (lineScores.length >= 5 && score <= (lineScores[4]?.score ?? 0)) continue;
         lineScores.push({ index: i, score, matched });
+        lineScores.sort((a, b) => b.score - a.score);
+        if (lineScores.length > 5) lineScores.pop();
       }
     }
 
-    // Sort by score and take top results for this file
-    lineScores.sort((a, b) => b.score - a.score);
 
     // Add best matches from this file
-    for (const { index, score, matched } of lineScores.slice(0, 5)) {
-      if (results.length >= maxResults) break;
-
+    for (const { index, score, matched } of lineScores) {
       // Get context
       const start = Math.max(0, index - CONTEXT_LINES);
       const end = Math.min(lines.length, index + CONTEXT_LINES + 1);
@@ -412,6 +409,8 @@ async function searchFile(
         matchedTokens: [...matched],
       });
     }
+    results.sort((a, b) => b.score - a.score);
+    if (results.length > maxResults) results.length = maxResults;
   } catch {
     // Skip files we can't read
   }
@@ -423,13 +422,15 @@ async function searchFile(
 async function searchDirectory(
   basePath: string,
   currentPath: string,
-  tokens: string[],
+  tokens: SearchTerm[],
   results: CodebaseSearchResult[],
   maxResults: number,
   abortSignal: AbortSignal,
-  filesSearched: { count: number }
+  filesSearched: { count: number },
+  ignore: IgnoreManager,
+  workspace: string
 ): Promise<void> {
-  if (abortSignal.aborted || results.length >= maxResults) {
+  if (abortSignal.aborted) {
     return;
   }
 
@@ -443,7 +444,7 @@ async function searchDirectory(
   }
 
   for (const name of entries) {
-    if (abortSignal.aborted || results.length >= maxResults) {
+    if (abortSignal.aborted) {
       return;
     }
 
@@ -455,7 +456,13 @@ async function searchDirectory(
     const relativePath = currentPath ? join(currentPath, name) : name;
 
     try {
-      const stats = await stat(entryPath);
+      const stats = await lstat(entryPath);
+      if (
+        ignore.isIgnored(
+          relative(workspace, entryPath).replaceAll("\\\\", "/") + (stats.isDirectory() ? "/" : "")
+        )
+      )
+        continue;
 
       if (stats.isDirectory()) {
         await searchDirectory(
@@ -465,9 +472,11 @@ async function searchDirectory(
           results,
           maxResults,
           abortSignal,
-          filesSearched
+          filesSearched,
+          ignore,
+          workspace
         );
-      } else if (stats.isFile() && !isBinaryFile(name)) {
+      } else if (stats.isFile() && !isBinaryFile(name) && stats.size <= 2 * 1024 * 1024) {
         filesSearched.count++;
         await searchFile(entryPath, relativePath, tokens, results, maxResults);
       }
@@ -544,14 +553,22 @@ export const codebaseSearchTool = defineTool({
       // For now, fall back to token-based search
       const usedSemanticSearch = false;
 
+      const terms = tokens.map(token => ({
+        token,
+        boundary: new RegExp(`\\b${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i")
+      }));
+      const ignore = new IgnoreManager(ctx.workingDir, { respectGitignore: true });
+      await ignore.load();
       await searchDirectory(
         resolvedPath,
         "",
-        tokens,
+        terms,
         results,
-        input.maxResults * 2, // Get more initially for better ranking
+        input.maxResults,
         ctx.abortSignal,
-        filesSearched
+        filesSearched,
+        ignore,
+        ctx.workingDir
       );
 
       // Sort all results by score

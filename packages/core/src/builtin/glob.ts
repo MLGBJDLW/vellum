@@ -76,26 +76,17 @@ async function walkDirectory(
   options: {
     dot: boolean;
     maxFiles: number;
+    matches: picomatch.Matcher;
+    signal: AbortSignal;
     ignoreMatcher: picomatch.Matcher | null;
   },
-  results: string[],
-  depth = 0
+  results: string[]
 ): Promise<boolean> {
-  // Prevent infinite recursion
-  if (depth > 50) return false;
-
-  // Check if we've hit the limit
-  if (results.length >= options.maxFiles) {
-    return true; // truncated
-  }
-
   try {
     const entries = await readdir(dir, { withFileTypes: true });
 
     for (const entry of entries) {
-      if (results.length >= options.maxFiles) {
-        return true; // truncated
-      }
+      if (options.signal.aborted) return true;
 
       const name = entry.name;
 
@@ -118,9 +109,10 @@ async function walkDirectory(
       }
 
       if (entry.isDirectory()) {
-        const truncated = await walkDirectory(fullPath, baseDir, options, results, depth + 1);
+        const truncated = await walkDirectory(fullPath, baseDir, options, results);
         if (truncated) return true;
-      } else if (entry.isFile()) {
+      } else if (entry.isFile() && options.matches(relativePath)) {
+        if (results.length >= options.maxFiles) return true;
         results.push(relativePath);
       }
     }
@@ -207,26 +199,21 @@ export const globTool = defineTool({
         })
       : null;
 
-    // Collect all files first
-    const allFiles: string[] = [];
-    const truncatedDuringWalk = await walkDirectory(
+    const files: string[] = [];
+    const truncated = await walkDirectory(
       resolvedCwd,
       resolvedCwd,
       {
         dot: input.dot ?? false,
         maxFiles: input.maxFiles ?? DEFAULT_MAX_FILES,
+        matches: patternMatcher,
+        signal: ctx.abortSignal,
         ignoreMatcher,
       },
-      allFiles
+      files
     );
 
-    // Filter files by pattern
-    const matchedFiles = allFiles.filter((file) => patternMatcher(file));
-
-    // Apply maxFiles limit to matched results
-    const maxFiles = input.maxFiles ?? DEFAULT_MAX_FILES;
-    const truncated = truncatedDuringWalk || matchedFiles.length > maxFiles;
-    const files = matchedFiles.slice(0, maxFiles);
+    if (ctx.abortSignal.aborted) return fail("Operation was cancelled");
 
     return ok({
       files,
