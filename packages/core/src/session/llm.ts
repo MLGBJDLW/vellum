@@ -59,6 +59,8 @@ export const StreamConfigSchema = z.object({
   providerType: z.string(),
   /** Model identifier */
   model: z.string(),
+  /** Stable conversation identifier for provider cache routing. */
+  sessionId: z.string().optional(),
   /** Conversation messages */
   messages: z.array(z.custom<CompletionMessage>()),
   /** Available tools */
@@ -380,6 +382,7 @@ export namespace LLM {
 
     // Build completion params
     const completionParams: CompletionParams = {
+      sessionId: validated.sessionId,
       model: validated.model,
       messages: wire.messages,
       temperature: validated.temperature,
@@ -455,6 +458,7 @@ export namespace LLM {
         code: classification.code.toString(),
         message: error instanceof Error ? error.message : "Unknown streaming error",
         retryable: classification.retryable,
+        retryDelayMs: classification.retryDelayMs,
       };
       yield errorEvent;
     }

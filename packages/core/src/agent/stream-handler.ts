@@ -28,6 +28,7 @@ function streamEventError(event: {
   code: string;
   message: string;
   retryable: boolean;
+  retryDelayMs?: number;
 }): VellumError {
   const numericCode = Number(event.code);
   const code =
@@ -36,6 +37,7 @@ function streamEventError(event: {
       : ErrorCode.API_ERROR;
   return new VellumError(`[${event.code}] ${event.message}`, code, {
     isRetryable: event.retryable,
+    retryDelay: event.retryDelayMs,
     context: { providerCode: event.code },
   });
 }

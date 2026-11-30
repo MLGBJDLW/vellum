@@ -190,6 +190,8 @@ export interface ThinkingConfig {
  * ```
  */
 export interface CompletionParams {
+  /** Stable conversation identifier for provider cache routing. */
+  sessionId?: string;
   /** Cancel the underlying request and stream, including while waiting for tokens. */
   abortSignal?: AbortSignal;
   /** Model identifier to use for completion */
@@ -491,6 +493,8 @@ export interface StreamErrorEvent {
   message: string;
   /** Whether the error is retryable */
   retryable: boolean;
+  /** Optional retry delay from the upstream provider, in milliseconds. */
+  retryDelayMs?: number;
 }
 
 /**

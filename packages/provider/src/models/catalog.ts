@@ -4,6 +4,7 @@
  */
 
 import type { ProviderType } from "../types.js";
+import { ANTHROPIC_MODEL_METADATA } from "./providers/anthropic.js";
 // Provider-specific model definitions
 import {
   ANTHROPIC_MODELS,
@@ -25,6 +26,7 @@ import {
   ZHIPU_MODELS,
 } from "./providers/index.js";
 import { YI_MODEL_METADATA } from "./providers/yi.js";
+import { ZHIPU_MODEL_METADATA } from "./providers/zhipu.js";
 import type { ModelInfo } from "./types.js";
 
 /**
@@ -53,6 +55,8 @@ const bundledCatalog: ReadonlyArray<readonly [ProviderType, ModelInfo[]]> = [
 // Refresh replaces a provider's available view, not its bundled metadata.
 export const MODEL_CATALOG = new Map<ProviderType, ModelInfo[]>(bundledCatalog);
 const bundledMetadata = new Map(bundledCatalog);
+bundledMetadata.set("anthropic", ANTHROPIC_MODEL_METADATA);
+bundledMetadata.set("zhipu", ZHIPU_MODEL_METADATA);
 bundledMetadata.set("yi", YI_MODEL_METADATA);
 
 export function getBundledModelMetadata(provider: ProviderType): ModelInfo[] {
@@ -99,6 +103,8 @@ export function getDefaultModelId(provider: ProviderType | string): string | und
 /** Exact vendor retirements only; custom IDs and working historical models stay untouched. */
 const RETIRED_MODEL_REPLACEMENTS: Partial<Record<ProviderType, Record<string, string>>> = {
   anthropic: {
+    "claude-sonnet-4-5": "claude-sonnet-5-5",
+    "claude-sonnet-4-5-20250929": "claude-sonnet-5-5",
     "claude-1.0": "claude-haiku-4-5-20251001",
     "claude-1.1": "claude-haiku-4-5-20251001",
     "claude-1.2": "claude-haiku-4-5-20251001",
@@ -187,6 +193,9 @@ const RETIRED_MODEL_REPLACEMENTS: Partial<Record<ProviderType, Record<string, st
   },
   baichuan: { "Baichuan2-Turbo-192k": "Baichuan3-Turbo-128k" },
   doubao: {
+    "doubao-seed-2-0-code-preview-260215": "doubao-seed-evolving",
+    "glm-5-1-260428": "doubao-seed-evolving",
+    "deepseek-v4-pro-260425": "deepseek-v4-1-flash-economy-261017",
     "doubao-seed-2-0-lite-260215": "doubao-seed-2-0-lite-260428",
     "doubao-seed-2-0-mini-260215": "doubao-seed-2-0-mini-260428",
   },
@@ -195,6 +204,7 @@ const RETIRED_MODEL_REPLACEMENTS: Partial<Record<ProviderType, Record<string, st
     "deepseek-reasoner": "deepseek-flash",
   },
   qwen: {
+    "qwen4-max-preview": "qwen4-max",
     "qwen3-max": "qwen4-max",
     "qwen3-max-preview": "qwen4-max",
     "qwen3.6-max-preview": "qwen4-max",

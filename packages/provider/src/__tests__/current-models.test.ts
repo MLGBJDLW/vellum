@@ -73,6 +73,25 @@ function deferred<T>() {
 }
 
 describe("current provider contracts", () => {
+  it("lifts only leading OpenAI instructions and scopes the cache key to its transport", () => {
+    const params: CompletionParams = {
+      sessionId: "conversation-1",
+      model: "gpt-6.2-sol",
+      messages: [
+        { role: "system", content: "Policy" },
+        { role: "system", content: "Tools" },
+        { role: "user", content: "Hello" },
+        { role: "system", content: "Mid-turn guidance" },
+      ],
+    };
+    expect(buildResponsesRequest(params, "openai")).toMatchObject({
+      instructions: "Policy\n\nTools",
+      input: params.messages.slice(2),
+      prompt_cache_key: "conversation-1",
+    });
+    expect(buildResponsesRequest(params, "xai")).not.toHaveProperty("prompt_cache_key");
+  });
+
   it("never executes partial tool calls on incomplete Responses, streamed or not", async () => {
     const incomplete = {
       ...responseBody,
@@ -633,7 +652,18 @@ describe("current provider contracts", () => {
       await provider.initialize({ apiKey: "sk-ant-api03-fixture" });
       await provider.complete({
         model,
-        messages: [{ role: "user", content: "Hello" }],
+        messages: [
+          { role: "system", content: "First" },
+          { role: "system", content: [{ type: "text", text: "Second" }] },
+          { role: "user", content: "Hello" },
+        ],
+        tools: [
+          {
+            name: "lookup",
+            description: "Lookup",
+            inputSchema: { type: "object", properties: {} },
+          },
+        ],
         temperature: 0.2,
         topP: 0.8,
         thinking: { enabled: true, reasoningEffort: "xhigh", budgetTokens: 10_000 },
@@ -641,6 +671,8 @@ describe("current provider contracts", () => {
       const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
       const body = JSON.parse(String(init.body));
       expect(body).toMatchObject({
+        system: [{ type: "text", text: "First\n\nSecond", cache_control: { type: "ephemeral" } }],
+        tools: [expect.objectContaining({ cache_control: { type: "ephemeral" } })],
         thinking: { type: "adaptive", display: "summarized" },
         output_config: { effort: "xhigh" },
       });
@@ -951,6 +983,16 @@ describe("audited model catalog", () => {
     expect(
       normalizeDiscoveredModels("groq", [{ id: "groq/compound" }, { id: "groq/compound-mini" }])
     ).toEqual([]);
+    expect(getModelReplacement("qwen", "qwen4-max-preview")).toBe("qwen4-max");
+    expect(getModelReplacement("doubao", "glm-5-1-260428")).toBe("doubao-seed-evolving");
+    expect(normalizeDiscoveredModels("anthropic", [{ id: "claude-sonnet-4-5" }])).toEqual([]);
+    expect(getModelInfo("anthropic", "claude-sonnet-4-5").contextWindow).toBe(200_000);
+    expect(getProviderModels("zhipu").some((model) => model.id === "glm-5.4")).toBe(false);
+    expect(normalizeDiscoveredModels("zhipu", [{ id: "glm-5.4" }])[0]).toMatchObject({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 128_000,
+      supportsVision: true,
+    });
     expect(isRetiredModel("openrouter", "openai/gpt-5.2-codex")).toBe(false);
     expect(isRetiredModel("openai", "gpt-4o-2024-08-06")).toBe(false);
   });

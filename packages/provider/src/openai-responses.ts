@@ -22,7 +22,14 @@ export function buildResponsesRequest(
   effort?: ReasoningEffort
 ): ResponseCreateParamsNonStreaming {
   const input: ResponseInput = [];
+  const instructions: string[] = [];
+  let inPrefix = provider === "openai";
   for (const message of params.messages) {
+    if (inPrefix && message.role === "system" && typeof message.content === "string") {
+      instructions.push(message.content);
+      continue;
+    }
+    inPrefix = false;
     const metadata = message.providerMetadata;
     if (
       message.role === "assistant" &&
@@ -80,6 +87,8 @@ export function buildResponsesRequest(
   const request: ResponseCreateParamsNonStreaming = {
     model: params.model,
     input,
+    ...(instructions.length ? { instructions: instructions.join("\n\n") } : {}),
+    ...(provider === "openai" && params.sessionId ? { prompt_cache_key: params.sessionId } : {}),
     store: false,
     include: ["reasoning.encrypted_content"],
     ...(params.tools?.length && !grokMultiAgent && modelInfo?.supportsTools !== false
@@ -119,9 +128,16 @@ export function buildResponsesRequest(
   return request;
 }
 
+function failedResponse(
+  error: { code?: string | null; message: string } | null | undefined
+): Error {
+  return Object.assign(new Error(error?.message ?? "Responses request failed"), {
+    code: error?.code,
+  });
+}
+
 function stopReason(response: Response): StopReason {
-  if (response.status === "failed")
-    throw new Error(response.error?.message ?? "Responses request failed");
+  if (response.status === "failed") throw failedResponse(response.error);
   if (response.status === "incomplete") {
     return response.incomplete_details?.reason === "max_output_tokens"
       ? "max_tokens"
@@ -238,9 +254,9 @@ export async function* mapResponsesStream(
         return;
       }
       case "response.failed":
-        throw new Error(event.response.error?.message ?? "Responses stream failed");
+        throw failedResponse(event.response.error);
       case "error":
-        throw new Error(event.message);
+        throw failedResponse(event);
     }
   }
   throw new Error("Responses stream ended without a completion event");

@@ -2,6 +2,19 @@
 
 Vellum ships 15 cloud adapters and two local adapters. The bundled models work as an offline starting point. Use `/model refresh <provider>` for the inventory exposed by a specific account, deployment or local server. A saved custom model ID can address a private deployment.
 
+## November 30 follow-up
+
+Vellum's 17 provider adapters were compared with the vendor directories below. The public OpenRouter inventory returned 474 records, including 378 declaring both text output and Chat Completions. The generated offline shortlist contains 53 models. Explicit refresh uses the user's endpoint and permissions. [Public inventory](https://openrouter.ai/api/v1/models)
+
+- Anthropic retires both Sonnet 4.5 IDs on November 30 and recommends Sonnet 5.5. Vellum migrates these IDs and retains historical prices and context limits. Opus 4.5 enters the deprecated group and remains available to existing configurations. [Claude lifecycle](https://platform.claude.com/docs/en/about-claude/model-deprecations)
+- Alibaba retired the Qwen4 Max Token Plan preview on November 25. Both the canonical model ID and the old routed ID now resolve to the production model's output and thinking limits. [Qwen4 Max](https://www.alibabacloud.com/help/en/model-studio/qwen4-max)
+- Volcengine's November 24 shutdown covers three chat routes. Saved Seed 2.0 Code Preview, GLM 5.1 and DeepSeek V4 Pro model IDs migrate to the documented endpoint replacements. [Ark lifecycle](https://docs.volcengine.com/docs/ark/model-deprecation-notice?lang=zh)
+- BigModel exposes GLM-5.4 to GLM Coding Plan customers. Configure the plan's OpenAI-compatible base URL and select the model explicitly or through account discovery. Vellum recognizes vision input, the 1M model window and the 128K output ceiling. The vendor recommends a 512,000-token context setting for third-party clients. [Model directory](https://docs.bigmodel.cn/cn/guide/start/model-overview) · [Coding Plan setup](https://docs.bigmodel.cn/cn/coding-plan/tool/others)
+- The direct OpenAI GPT-6.2, Google Gemini 4, DeepSeek Flash/V4 Pro, Groq chat, xAI Grok, Kimi, MiniMax and Mistral model families already appear in the offline tables. Google's December 1 alias change and Kimi's December retirement were still future events on the audit date. [OpenAI](https://developers.openai.com/api/docs/models/all) · [Google](https://aistudio.google.com/docs/deprecations) · [DeepSeek](https://api-docs.deepseek.com/quick_start/pricing/) · [Groq](https://console.groq.com/docs/models) · [xAI](https://docs.x.ai/developers/models) · [Kimi](https://platform.kimi.com/docs/models) · [MiniMax](https://platform.minimax.io/docs/api-reference/text-openai-api) · [Mistral](https://docs.mistral.ai/models)
+- Yi and Baichuan retain their documented chat routes. Local discovery uses Ollama's installed models and LM Studio's available models and loaded instances. Live inference requires account credentials or installed model weights. [Yi](https://platform.lingyiwanwu.com/docs) · [Baichuan](https://platform.baichuan-ai.com/docs-v2/api) · [Baichuan Medical](https://platform.baichuan-ai.com/docs-v2/medical) · [Ollama](https://docs.ollama.com/api/tags) · [LM Studio](https://lmstudio.ai/docs/developer/rest/list)
+
+Anthropic Messages receives ephemeral cache breakpoints on the final tool definition and system prefix alongside the two conversation breakpoints. OpenAI Responses sends leading system instructions separately and uses the session ID for cache routing. Actual cache read counts and billing depend on upstream routing and prefix length. [Anthropic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) · [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
+
 ## November 20 follow-up
 
 | Provider | Verification and changes |

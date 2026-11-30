@@ -13,7 +13,6 @@ import { DEFAULT_MODEL_IDS, getProviderModels } from "./models/catalog.js";
  */
 
 import { ErrorCode } from "@vellum/shared";
-import type { APIError } from "openai";
 import OpenAI from "openai";
 import type {
   ChatCompletion,
@@ -1349,92 +1348,7 @@ export class OpenAIProvider {
    * Handle and wrap errors appropriately
    */
   private handleError(error: unknown, context: string): ProviderError {
-    if (error instanceof ProviderError) {
-      return error;
-    }
-
-    // Handle OpenAI SDK errors
-    if (error instanceof OpenAI.APIError) {
-      return new ProviderError(`${context}: ${error.message}`, {
-        code: this.mapApiErrorCode(error),
-        category: this.mapApiErrorCategory(error),
-        retryable: this.isApiErrorRetryable(error),
-        statusCode: error.status,
-        cause: error,
-        retryDelayMs: this.getApiErrorRetryDelay(error),
-      });
-    }
-
-    return createProviderError(error, context);
-  }
-
-  /**
-   * Map OpenAI API error to our error code
-   */
-  private mapApiErrorCode(error: APIError): ErrorCode {
-    if (error instanceof OpenAI.AuthenticationError) {
-      return ErrorCode.CREDENTIAL_VALIDATION_FAILED;
-    }
-    if (error instanceof OpenAI.RateLimitError) {
-      return ErrorCode.RATE_LIMITED;
-    }
-    if (error instanceof OpenAI.BadRequestError) {
-      return ErrorCode.INVALID_ARGUMENT;
-    }
-    if (error instanceof OpenAI.NotFoundError) {
-      return ErrorCode.PROVIDER_NOT_FOUND;
-    }
-    if (error.status !== undefined && error.status >= 500) {
-      return ErrorCode.SERVICE_UNAVAILABLE;
-    }
-    return ErrorCode.API_ERROR;
-  }
-
-  /**
-   * Map OpenAI API error to our error category
-   */
-  private mapApiErrorCategory(error: APIError): ProviderError["category"] {
-    if (error instanceof OpenAI.AuthenticationError) {
-      return "credential_invalid";
-    }
-    if (error instanceof OpenAI.RateLimitError) {
-      return "rate_limited";
-    }
-    return "api_error";
-  }
-
-  /**
-   * Check if an OpenAI API error is retryable
-   */
-  private isApiErrorRetryable(error: APIError): boolean {
-    if (error instanceof OpenAI.RateLimitError) {
-      return true;
-    }
-    if (error.status !== undefined && error.status >= 500) {
-      return true;
-    }
-    return false;
-  }
-
-  /**
-   * Get retry delay for OpenAI API error
-   */
-  private getApiErrorRetryDelay(error: APIError): number | undefined {
-    if (error instanceof OpenAI.RateLimitError) {
-      // Check for Retry-After header using the get method
-      const retryAfter = error.headers?.get?.("retry-after");
-      if (retryAfter) {
-        const seconds = parseInt(retryAfter, 10);
-        if (!Number.isNaN(seconds)) {
-          return seconds * 1000;
-        }
-      }
-      return 1000; // Default 1 second for rate limits
-    }
-    if (error.status !== undefined && error.status >= 500) {
-      return 2000; // 2 seconds for server errors
-    }
-    return undefined;
+    return error instanceof ProviderError ? error : createProviderError(error, context);
   }
 
   /**

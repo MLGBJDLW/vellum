@@ -139,6 +139,25 @@ describe("errors", () => {
       expect(result.retryable).toBe(false);
     });
 
+    it("distinguishes request size from invalid options and rate limits", () => {
+      expect(classifyProviderError({ status: 400, code: "context_length_exceeded" }).category).toBe(
+        "context_overflow"
+      );
+      expect(
+        classifyProviderError({ status: 400, message: "prompt is too long: 1400 tokens > 1200" })
+          .category
+      ).toBe("context_overflow");
+      expect(classifyProviderError({ status: 400, message: "invalid max_tokens" }).category).toBe(
+        "api_error"
+      );
+      const error = createProviderError({
+        status: 429,
+        headers: new Headers({ "retry-after": "1.5" }),
+        message: "token limit exceeded",
+      });
+      expect(error).toMatchObject({ category: "rate_limited", retryDelayMs: 1500 });
+    });
+
     it("should classify token limit errors", () => {
       const error = new Error("Maximum token limit reached");
       const result = classifyProviderError(error);

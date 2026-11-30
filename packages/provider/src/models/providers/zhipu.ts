@@ -75,3 +75,13 @@ export const ZHIPU_MODELS: ModelInfo[] = [
   glm("glm-4-flashx-250414", 131_072, 16_384, textOnly),
   glm("glm-4-flash-250414", 131_072, 16_384, { ...textOnly, supportsPromptCache: false }),
 ];
+
+// The public pay-as-you-go endpoint does not yet offer this Coding Plan route.
+// Honor an explicit model ID or discovery result on the customer's deployment.
+export const ZHIPU_MODEL_METADATA: ModelInfo[] = [
+  ...ZHIPU_MODELS,
+  glm("glm-5.4", 1_000_000, 128_000, {
+    ...vision,
+    description: "Requires GLM Coding Plan and its dedicated OpenAI-compatible base URL.",
+  }),
+];

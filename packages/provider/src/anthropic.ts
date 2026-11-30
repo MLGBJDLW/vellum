@@ -13,7 +13,6 @@ import { normalizeDiscoveredModels } from "./models/discovery.js";
  * @module @vellum/provider/anthropic
  */
 
-import type { APIError } from "@anthropic-ai/sdk";
 import Anthropic from "@anthropic-ai/sdk";
 import type {
   ContentBlock,
@@ -347,6 +346,7 @@ export class AnthropicProvider implements Provider {
       // Use the Anthropic token counting API
       const result = await this.client?.messages.countTokens({
         model: modelId,
+        system: this.systemBlocks(messages),
         messages: transformedMessages as Anthropic.MessageParam[],
       });
 
@@ -598,12 +598,7 @@ export class AnthropicProvider implements Provider {
       console.warn("[Anthropic] Transform warnings:", warnings);
     }
 
-    // Extract system message if present
-    const systemMessage = params.messages.find((m) => m.role === "system");
-    const system =
-      systemMessage && typeof systemMessage.content === "string"
-        ? systemMessage.content
-        : undefined;
+    const system = this.systemBlocks(params.messages);
 
     // Build base request
     // The SDK's 2026-10-21 API version rejects sampling fields for every model,
@@ -654,11 +649,26 @@ export class AnthropicProvider implements Provider {
     return request;
   }
 
+  /** Anthropic transmits all system text in a separate, cacheable prefix. */
+  private systemBlocks(messages: CompletionMessage[]): Anthropic.TextBlockParam[] | undefined {
+    const text = messages
+      .filter((message) => message.role === "system")
+      .flatMap(({ content }) =>
+        typeof content === "string"
+          ? [content]
+          : content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+      )
+      .filter(Boolean)
+      .join("\n\n");
+    return text ? [{ type: "text", text, cache_control: { type: "ephemeral" } }] : undefined;
+  }
+
   /**
    * Convert tool definitions to Anthropic format
    */
   private convertTools(tools: ToolDefinition[]): Anthropic.Tool[] {
-    return tools.map((tool) => ({
+    return tools.map((tool, index) => ({
+      ...(index === tools.length - 1 ? { cache_control: { type: "ephemeral" as const } } : {}),
       name: tool.name,
       description: tool.description,
       input_schema: stripSchemaMetaFields(tool.inputSchema) as Anthropic.Tool.InputSchema,
@@ -984,92 +994,7 @@ export class AnthropicProvider implements Provider {
    * Handle and wrap errors appropriately
    */
   private handleError(error: unknown, context: string): ProviderError {
-    if (error instanceof ProviderError) {
-      return error;
-    }
-
-    // Handle Anthropic SDK errors
-    if (error instanceof Anthropic.APIError) {
-      return new ProviderError(`${context}: ${error.message}`, {
-        code: this.mapApiErrorCode(error),
-        category: this.mapApiErrorCategory(error),
-        retryable: this.isApiErrorRetryable(error),
-        statusCode: error.status,
-        cause: error,
-        retryDelayMs: this.getApiErrorRetryDelay(error),
-      });
-    }
-
-    return createProviderError(error, context);
-  }
-
-  /**
-   * Map Anthropic API error to our error code
-   */
-  private mapApiErrorCode(error: APIError): ErrorCode {
-    if (error instanceof Anthropic.AuthenticationError) {
-      return ErrorCode.CREDENTIAL_VALIDATION_FAILED;
-    }
-    if (error instanceof Anthropic.RateLimitError) {
-      return ErrorCode.RATE_LIMITED;
-    }
-    if (error instanceof Anthropic.BadRequestError) {
-      return ErrorCode.INVALID_ARGUMENT;
-    }
-    if (error instanceof Anthropic.NotFoundError) {
-      return ErrorCode.PROVIDER_NOT_FOUND;
-    }
-    if (error.status !== undefined && error.status >= 500) {
-      return ErrorCode.SERVICE_UNAVAILABLE;
-    }
-    return ErrorCode.API_ERROR;
-  }
-
-  /**
-   * Map Anthropic API error to our error category
-   */
-  private mapApiErrorCategory(error: APIError): ProviderError["category"] {
-    if (error instanceof Anthropic.AuthenticationError) {
-      return "credential_invalid";
-    }
-    if (error instanceof Anthropic.RateLimitError) {
-      return "rate_limited";
-    }
-    return "api_error";
-  }
-
-  /**
-   * Check if an Anthropic API error is retryable
-   */
-  private isApiErrorRetryable(error: APIError): boolean {
-    if (error instanceof Anthropic.RateLimitError) {
-      return true;
-    }
-    if (error.status !== undefined && error.status >= 500) {
-      return true;
-    }
-    return false;
-  }
-
-  /**
-   * Get retry delay for Anthropic API error
-   */
-  private getApiErrorRetryDelay(error: APIError): number | undefined {
-    if (error instanceof Anthropic.RateLimitError) {
-      // Check for Retry-After header using the get method
-      const retryAfter = error.headers?.get?.("retry-after");
-      if (retryAfter) {
-        const seconds = parseInt(retryAfter, 10);
-        if (!Number.isNaN(seconds)) {
-          return seconds * 1000;
-        }
-      }
-      return 1000; // Default 1 second for rate limits
-    }
-    if (error.status !== undefined && error.status >= 500) {
-      return 2000; // 2 seconds for server errors
-    }
-    return undefined;
+    return error instanceof ProviderError ? error : createProviderError(error, context);
   }
 
   /**
