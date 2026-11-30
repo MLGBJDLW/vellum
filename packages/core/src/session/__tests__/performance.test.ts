@@ -50,11 +50,10 @@ afterEach(async () => {
  * Creates a session with specified number of messages for testing.
  *
  * @param messageCount - Number of messages to generate
- * @param sessionId - Optional session ID (auto-generated if not provided)
  * @returns Session with generated messages
  */
-function createLargeSession(messageCount: number, sessionId?: string): Session {
-  const id = sessionId || createId();
+function createLargeSession(messageCount: number): Session {
+  const id = createId();
   const now = new Date();
   const baseTimestamp = now.getTime();
 
@@ -183,15 +182,9 @@ describe("Session Performance Benchmarks", () => {
   describe("List Performance", () => {
     it("should list 100 sessions in < 100ms", async () => {
       // Create 100 sessions
-      const sessions: Session[] = [];
-      for (let i = 0; i < 100; i++) {
-        sessions.push(createLargeSession(10, `session-${i.toString().padStart(3, "0")}`));
-      }
+      const sessions = Array.from({ length: 100 }, () => createLargeSession(10));
 
-      // Save all sessions (sequentially to avoid index.json race condition)
-      for (const session of sessions) {
-        await storageManager.save(session);
-      }
+      await Promise.all(sessions.map((session) => storageManager.save(session)));
 
       // Measure list performance
       const listService = new SessionListService(storageManager);
@@ -301,18 +294,16 @@ describe("Session Performance Benchmarks", () => {
     });
 
     it("should handle concurrent operations", async () => {
-      const sessions = Array.from({ length: 10 }, (_, i) =>
-        createLargeSession(100, `concurrent-${i}`)
-      );
+      const sessions = Array.from({ length: 10 }, () => createLargeSession(100));
+      const secondManager = await StorageManager.create({ basePath: tempDir });
 
       const [, duration] = await measureTime(async () => {
-        // Save sequentially to avoid index race condition
-        // In real usage, concurrent saves are handled by locks at a higher level
-        for (const session of sessions) {
-          await storageManager.save(session);
-        }
+        await Promise.all(
+          sessions.map((session, i) => (i % 2 === 0 ? storageManager : secondManager).save(session))
+        );
       });
 
+      expect((await secondManager.getIndex()).size).toBe(sessions.length);
       expect(duration).toBeLessThan(2000);
       console.log(
         `✓ Concurrent save 10x100 messages: ${duration.toFixed(2)}ms (threshold: 2000ms)`

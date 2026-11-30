@@ -314,6 +314,7 @@ interface SessionIndexData {
 // Serialize callers in this process in arrival order. The directory lock
 // covers independent CLI processes and expires after a crashed owner.
 const pendingWrites = new Map<string, Promise<unknown>>();
+const indexMetadataSchema = SessionMetadataSchema.passthrough();
 
 async function atomicWrite(file: string, content: string | Buffer): Promise<void> {
   const temporary = `${file}.${randomUUID()}.tmp`;
@@ -395,6 +396,10 @@ export class StorageManager {
 
     // Load existing index or create empty one
     const index = await StorageManager.loadIndexFromDisk(resolvedConfig);
+    if (index.preservedEntries.size > 0) {
+      const indexPath = path.join(resolvedConfig.basePath, resolvedConfig.indexFileName);
+      console.warn(`Preserving ${index.preservedEntries.size} unreadable entries in ${indexPath}`);
+    }
 
     return new StorageManager(resolvedConfig, index);
   }
@@ -439,7 +444,7 @@ export class StorageManager {
 
     try {
       const content = await fs.readFile(indexPath, "utf-8");
-      return StorageManager.parseIndex(content, indexPath);
+      return StorageManager.parseIndex(content);
     } catch (error) {
       // Return empty Map if file doesn't exist or is invalid
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
@@ -458,7 +463,7 @@ export class StorageManager {
   }
 
   /** Restore runtime metadata types at the JSON boundary without rewriting the index. */
-  private static parseIndex(content: string, indexPath: string): SessionIndexData {
+  private static parseIndex(content: string): SessionIndexData {
     const parsed: unknown = JSON.parse(content);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
       throw new Error("Session index must be an object");
@@ -466,13 +471,12 @@ export class StorageManager {
     const index = new Map<string, SessionMetadata>();
     const preservedEntries = new Map<string, unknown>();
     for (const [id, metadata] of Object.entries(parsed)) {
-      const result = SessionMetadataSchema.safeParse(metadata);
+      const result = indexMetadataSchema.safeParse(metadata);
       if (result.success) {
         index.set(id, result.data);
       } else {
         // One damaged or unsupported record must not hide other saved sessions.
         preservedEntries.set(id, metadata);
-        console.warn(`Skipping invalid session index entry ${id} in ${indexPath}`);
       }
     }
     return { entries: index, preservedEntries };
@@ -1157,7 +1161,7 @@ export class StorageManager {
 
     try {
       const content = await fs.readFile(archivedIndexPath, "utf-8");
-      return Array.from(StorageManager.parseIndex(content, archivedIndexPath).entries.values());
+      return Array.from(StorageManager.parseIndex(content).entries.values());
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
         return [];
