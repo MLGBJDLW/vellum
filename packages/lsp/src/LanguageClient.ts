@@ -1,7 +1,8 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createMessageConnection, type MessageConnection } from "vscode-jsonrpc";
 import { StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
 import type {
@@ -51,6 +52,7 @@ export class LanguageClient implements LspConnection {
   readonly serverId: string;
   readonly root: string;
   readonly openFiles = new Map<string, number>();
+  private readonly fileHashes = new Map<string, string>();
   readonly diagnosticsCache = new Map<string, readonly Diagnostic[]>();
 
   private readonly options: LanguageClientOptions;
@@ -72,6 +74,9 @@ export class LanguageClient implements LspConnection {
   };
   private diagnosticsWaiters = new Map<string, DiagnosticsWaiter[]>();
   private closed = false;
+  private startPromise?: Promise<void>;
+  private processClosed?: Promise<void>;
+  private shutdownPromise?: Promise<void>;
 
   constructor(options: LanguageClientOptions) {
     this.options = options;
@@ -80,7 +85,7 @@ export class LanguageClient implements LspConnection {
   }
 
   get rpcConnection(): MessageConnection {
-    if (!this.connection) {
+    if (!this.connection || this.closed || !this.initializedInternal) {
       throw new ConnectionClosedError(this.serverId);
     }
     return this.connection;
@@ -98,9 +103,13 @@ export class LanguageClient implements LspConnection {
     return this.serverProcess?.pid;
   }
 
-  async start(): Promise<void> {
-    if (this.serverProcess) return;
+  start(): Promise<void> {
+    if (this.closed) return Promise.reject(new ConnectionClosedError(this.serverId));
+    this.startPromise ??= this.startProcess();
+    return this.startPromise;
+  }
 
+  private async startProcess(): Promise<void> {
     const { command, args = [], cwd, env } = this.options;
     this.serverProcess = spawn(command, args, {
       cwd,
@@ -109,7 +118,9 @@ export class LanguageClient implements LspConnection {
         ...env,
       },
       stdio: "pipe",
-      shell: process.platform === "win32",
+      // Windows package-manager commands may be .cmd shims. Native executables
+      // must receive their original argument vector, including spaces and quotes.
+      shell: process.platform === "win32" && !/\.(?:exe|com)$/i.test(command),
     });
 
     const stdout = this.serverProcess.stdout;
@@ -124,6 +135,17 @@ export class LanguageClient implements LspConnection {
       new StreamMessageWriter(stdin)
     );
 
+    this.connection = connection;
+    this.processClosed = new Promise((resolve) =>
+      this.serverProcess?.once("close", () => resolve())
+    );
+    connection.onClose(() => {
+      this.closed = true;
+      this.initializedInternal = false;
+      this.rejectPendingDiagnostics(new ConnectionClosedError(this.serverId));
+      // vscode-jsonrpc rejects outstanding requests on dispose, not on close.
+      connection.dispose();
+    });
     this.bindNotifications(connection);
     connection.listen();
 
@@ -134,7 +156,8 @@ export class LanguageClient implements LspConnection {
 
     // Capture stderr for better error messages
     this.serverProcess.stderr?.on("data", (chunk: Buffer) => {
-      earlyExitError += chunk.toString();
+      if (!this.initializedInternal)
+        earlyExitError = (earlyExitError + chunk.toString()).slice(-8192);
     });
 
     this.serverProcess.on("exit", (code) => {
@@ -162,9 +185,9 @@ export class LanguageClient implements LspConnection {
       }
 
       const initResult = await this.initialize(connection);
+      if (this.closed) throw new ConnectionClosedError(this.serverId);
       this.capabilitiesInternal = this.extractCapabilities(initResult);
       this.initializedInternal = true;
-      this.connection = connection;
     } catch (error) {
       await this.shutdown();
       // Enhance error with early exit info if available
@@ -186,44 +209,102 @@ export class LanguageClient implements LspConnection {
   }
 
   async touchFile(filePath: string): Promise<void> {
+    await this.syncDocument(filePath, await readFile(filePath, "utf-8"));
+  }
+
+  private async syncDocument(filePath: string, text: string): Promise<number> {
     this.ensureReady();
-    const uri = pathToFileURL(filePath).toString();
+    const uri = documentUri(filePath);
+    const digest = createHash("sha256").update(text).digest("hex");
+    if (this.fileHashes.get(uri) === digest) return this.openFiles.get(uri) ?? 0;
     const version = (this.openFiles.get(uri) ?? 0) + 1;
-    const text = await readFile(filePath, "utf-8");
+    this.diagnosticsCache.delete(uri);
 
-    if (!this.openFiles.has(uri)) {
-      this.rpcConnection.sendNotification("textDocument/didOpen", {
-        textDocument: {
-          uri,
-          languageId: this.options.languageId ?? guessLanguageId(filePath),
-          version,
-          text,
-        },
-      });
-    } else {
-      this.rpcConnection.sendNotification("textDocument/didChange", {
-        textDocument: { uri, version },
-        contentChanges: [{ text }],
-      });
-    }
-
+    const opening = !this.openFiles.has(uri);
+    const written = opening
+      ? this.rpcConnection.sendNotification("textDocument/didOpen", {
+          textDocument: {
+            uri,
+            languageId: this.options.languageId ?? guessLanguageId(filePath),
+            version,
+            text,
+          },
+        })
+      : this.rpcConnection.sendNotification("textDocument/didChange", {
+          textDocument: { uri, version },
+          contentChanges: [{ text }],
+        });
+    // Reserve the version before awaiting so parallel changes keep their send order.
     this.openFiles.set(uri, version);
+    this.fileHashes.set(uri, digest);
+    try {
+      await written;
+    } catch (error) {
+      if (this.openFiles.get(uri) === version) {
+        this.fileHashes.delete(uri);
+        if (opening) this.openFiles.delete(uri);
+      }
+      throw error;
+    }
+    return version;
+  }
+
+  /** Only compare against diagnostics published for the exact pre-edit text. */
+  async errorsAfterWrite(filePath: string, before: string | undefined, after: string) {
+    const uri = documentUri(filePath);
+    const baseline =
+      before === undefined
+        ? []
+        : this.fileHashes.get(uri) === createHash("sha256").update(before).digest("hex")
+          ? this.diagnosticsCache.get(uri)
+          : undefined;
+    const version = await this.syncDocument(filePath, after);
+    const diagnostics = await this.waitForDiagnostics(filePath, 500);
+    if (this.openFiles.get(uri) !== version) return [];
+    // Ignore line shifts. A multiset still captures repeated occurrences of the same error.
+    const key = (item: Diagnostic) => JSON.stringify([item.source, item.code, item.message]);
+    const previous = new Map<string, number>();
+    for (const item of baseline ?? []) {
+      if (item.severity === 1) previous.set(key(item), (previous.get(key(item)) ?? 0) + 1);
+    }
+    return diagnostics.flatMap((item) => {
+      if (item.severity !== 1) return [];
+      const id = key(item);
+      const count = previous.get(id) ?? 0;
+      if (count) {
+        previous.set(id, count - 1);
+        return [];
+      }
+      return [
+        {
+          status: baseline ? ("new" as const) : ("current" as const),
+          line: item.range.start.line + 1,
+          column: item.range.start.character + 1,
+          source: item.source ?? this.serverId,
+          code: item.code,
+          message: item.message,
+        },
+      ];
+    });
   }
 
   async closeFile(filePath: string): Promise<void> {
     this.ensureReady();
-    const uri = pathToFileURL(filePath).toString();
+    const uri = documentUri(filePath);
     if (this.openFiles.has(uri)) {
-      this.rpcConnection.sendNotification("textDocument/didClose", {
+      const written = this.rpcConnection.sendNotification("textDocument/didClose", {
         textDocument: { uri },
       });
       this.openFiles.delete(uri);
+      this.fileHashes.delete(uri);
+      this.diagnosticsCache.delete(uri);
+      await written;
     }
   }
 
   async waitForDiagnostics(filePath: string, timeoutMs = 3000): Promise<Diagnostic[]> {
     this.ensureReady();
-    const uri = pathToFileURL(filePath).toString();
+    const uri = documentUri(filePath);
     const cached = this.diagnosticsCache.get(uri);
     if (cached) return [...cached];
 
@@ -249,21 +330,21 @@ export class LanguageClient implements LspConnection {
 
   async hover(filePath: string, line: number, character: number): Promise<Hover | null> {
     return this.sendRequest("textDocument/hover", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
     });
   }
 
   async definition(filePath: string, line: number, character: number): Promise<Location[]> {
     return this.sendRequest("textDocument/definition", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
     });
   }
 
   async implementation(filePath: string, line: number, character: number): Promise<Location[]> {
     return this.sendRequest("textDocument/implementation", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
     });
   }
@@ -275,7 +356,7 @@ export class LanguageClient implements LspConnection {
     includeDeclaration = false
   ): Promise<Location[]> {
     return this.sendRequest("textDocument/references", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
       context: { includeDeclaration },
     });
@@ -283,7 +364,7 @@ export class LanguageClient implements LspConnection {
 
   async documentSymbol(filePath: string): Promise<DocumentSymbol[]> {
     return this.sendRequest("textDocument/documentSymbol", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
     });
   }
 
@@ -299,7 +380,7 @@ export class LanguageClient implements LspConnection {
     const items = await this.sendRequest<CallHierarchyItem[] | null>(
       "textDocument/prepareCallHierarchy",
       {
-        textDocument: { uri: pathToFileURL(filePath).toString() },
+        textDocument: { uri: documentUri(filePath) },
         position: { line, character },
       }
     );
@@ -318,7 +399,7 @@ export class LanguageClient implements LspConnection {
     const items = await this.sendRequest<CallHierarchyItem[] | null>(
       "textDocument/prepareCallHierarchy",
       {
-        textDocument: { uri: pathToFileURL(filePath).toString() },
+        textDocument: { uri: documentUri(filePath) },
         position: { line, character },
       }
     );
@@ -337,7 +418,7 @@ export class LanguageClient implements LspConnection {
     endChar: number
   ): Promise<CodeAction[]> {
     return this.sendRequest("textDocument/codeAction", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       range: {
         start: { line: startLine, character: startChar },
         end: { line: endLine, character: endChar },
@@ -348,7 +429,7 @@ export class LanguageClient implements LspConnection {
 
   async formatDocument(filePath: string): Promise<TextEdit[]> {
     return this.sendRequest("textDocument/formatting", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       options: { tabSize: 2, insertSpaces: true },
     });
   }
@@ -360,7 +441,7 @@ export class LanguageClient implements LspConnection {
     newName: string
   ): Promise<WorkspaceEdit | null> {
     return this.sendRequest("textDocument/rename", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
       newName,
     });
@@ -368,7 +449,7 @@ export class LanguageClient implements LspConnection {
 
   async completion(filePath: string, line: number, character: number): Promise<CompletionItem[]> {
     const result = await this.sendRequest("textDocument/completion", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
     });
 
@@ -383,24 +464,37 @@ export class LanguageClient implements LspConnection {
     return [];
   }
 
-  async shutdown(): Promise<void> {
-    if (this.closed) return;
+  shutdown(): Promise<void> {
+    this.shutdownPromise ??= this.stop();
+    return this.shutdownPromise;
+  }
+
+  private async stop(): Promise<void> {
+    const connection = this.connection;
+    const child = this.serverProcess;
+    const graceful = this.initializedInternal && !this.closed;
     this.closed = true;
-
+    this.initializedInternal = false;
+    this.rejectPendingDiagnostics(new ConnectionClosedError(this.serverId));
+    let exitTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      if (this.initializedInternal) {
-        await this.rpcConnection.sendRequest("shutdown");
-        this.rpcConnection.sendNotification("exit");
+      if (graceful && connection) {
+        await this.sendRequest("shutdown", null, connection, 1500);
+        await connection.sendNotification("exit");
+        // Let the server finish its exit handler before forcibly stopping an unresponsive child.
+        await Promise.race([
+          this.processClosed,
+          new Promise<void>((resolve) => {
+            exitTimer = setTimeout(resolve, 1000);
+          }),
+        ]);
       }
-    } catch {
-      // ignore shutdown errors
-    }
-
-    if (this.connection) {
-      this.connection.dispose();
-    }
-    if (this.serverProcess && !this.serverProcess.killed) {
-      this.serverProcess.kill();
+    } finally {
+      clearTimeout(exitTimer);
+      connection?.dispose();
+      if (child && child.exitCode === null && child.signalCode === null && !child.killed) {
+        child.kill();
+      }
     }
   }
 
@@ -419,7 +513,7 @@ export class LanguageClient implements LspConnection {
       processId: process.pid,
       rootUri: this.options.rootUri,
       rootPath: this.options.rootPath,
-      capabilities: {},
+      capabilities: { textDocument: { publishDiagnostics: { versionSupport: true } } },
       initializationOptions: this.options.initializationOptions,
       workspaceFolders: [
         {
@@ -431,9 +525,9 @@ export class LanguageClient implements LspConnection {
 
     try {
       const result = await this.sendRequest("initialize", params, connection);
-      connection.sendNotification("initialized", {});
+      await connection.sendNotification("initialized", {});
       if (this.options.settings) {
-        connection.sendNotification("workspace/didChangeConfiguration", {
+        await connection.sendNotification("workspace/didChangeConfiguration", {
           settings: this.options.settings,
         });
       }
@@ -462,7 +556,28 @@ export class LanguageClient implements LspConnection {
 
   private bindNotifications(connection: MessageConnection): void {
     connection.onNotification("textDocument/publishDiagnostics", (params) => {
-      const { uri, diagnostics } = params as { uri: string; diagnostics: Diagnostic[] };
+      const {
+        uri: publishedUri,
+        diagnostics,
+        version,
+      } = params as {
+        uri: string;
+        diagnostics: Diagnostic[];
+        version?: number;
+      };
+      // VS Code based servers percent-encode and lowercase the Windows drive.
+      let uri: string;
+      try {
+        uri = documentUri(fileURLToPath(publishedUri));
+      } catch {
+        return;
+      }
+      if (
+        typeof version === "number" &&
+        this.openFiles.has(uri) &&
+        version !== this.openFiles.get(uri)
+      )
+        return;
       this.diagnosticsCache.set(uri, diagnostics);
       const waiters = this.diagnosticsWaiters.get(uri);
       if (waiters) {
@@ -508,9 +623,9 @@ export class LanguageClient implements LspConnection {
   private async sendRequest<T>(
     method: string,
     params: unknown,
-    connection: MessageConnection = this.rpcConnection
+    connection: MessageConnection = this.rpcConnection,
+    timeoutMs = this.options.requestTimeoutMs ?? 30_000
   ): Promise<T> {
-    const timeoutMs = this.options.requestTimeoutMs ?? 30_000;
     const requestPromise = connection.sendRequest(method, params) as Promise<T>;
 
     // FIX: Store timeout ID so we can clear it on success
@@ -537,6 +652,13 @@ export class LanguageClient implements LspConnection {
       throw error;
     }
   }
+}
+
+function documentUri(filePath: string): string {
+  const uri = pathToFileURL(filePath).toString();
+  return process.platform === "win32"
+    ? uri.replace(/^file:\/\/\/([a-z]):/i, (_, drive: string) => `file:///${drive.toUpperCase()}:`)
+    : uri;
 }
 
 function guessLanguageId(filePath: string): string {

@@ -452,7 +452,8 @@ export class ToolAllowlistFilter {
       args: permission.args,
       // Compile pattern with picomatch for efficient matching
       // nocase: true for case-insensitive matching
-      matcher: picomatch(permission.pattern, { nocase: true }),
+      // A bare wildcard covers every tool name, including namespaced MCP tools.
+      matcher: picomatch(permission.pattern === "*" ? "**" : permission.pattern, { nocase: true }),
     };
   }
 }

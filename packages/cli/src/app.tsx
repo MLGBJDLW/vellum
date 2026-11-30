@@ -26,6 +26,7 @@ import {
   executeShell,
   getTextContent,
   loadSessionTodos,
+  PathTrustManager,
   ProjectMemoryService,
   registerAllBuiltinTools,
   registerGitTools,
@@ -33,7 +34,6 @@ import {
   SessionListService,
   SessionParts,
   StorageManager,
-  setBatchToolRegistry,
   setTuiModeActive,
   shouldRunOnboarding,
   TerminationReason,
@@ -129,12 +129,14 @@ import { switchToModel } from "./commands/model.js";
 import { mouseSlashCommands } from "./commands/mouse.js";
 import { roleSlashCommands } from "./commands/role.js";
 import { getThinkingEffortOptions } from "./commands/think.js";
+import { createToolModeCommand } from "./commands/tool-mode.js";
 import type { AsyncOperation, CommandResult, InteractivePrompt } from "./commands/types.js";
 import {
   checkUpdateOnStartup,
   createUpgradeCommand,
   type ReleaseStatus,
 } from "./commands/update.js";
+import { getWorkspaceLspHub } from "./lsp-runtime.js";
 import { getOrchestrator } from "./orchestrator-singleton.js";
 import { getShutdownCleanup, setShutdownCleanup } from "./shutdown.js";
 import { useAgentAdapter } from "./tui/adapters/agent-adapter.js";
@@ -172,6 +174,7 @@ import { OnboardingWizard } from "./tui/components/OnboardingWizard.js";
 import { PhaseProgressIndicator } from "./tui/components/PhaseProgressIndicator.js";
 import { AdaptiveLayout } from "./tui/components/ScreenReaderLayout.js";
 import { type SettingCategory, SettingsPanel } from "./tui/components/SettingsPanel.js";
+import { SidebarFrame } from "./tui/components/Sidebar/SidebarFrame.js";
 import {
   SIDEBAR_PANELS,
   SidebarHeader,
@@ -255,7 +258,6 @@ import {
 // Resilience integration-
 import { createResilientProvider, type ResilientProvider } from "./tui/resilience.js";
 // Sandbox integration
-import { cleanupSandbox, initializeSandbox } from "./tui/sandbox-integration.js";
 import { type ThemeName, useTheme } from "./tui/theme/index.js";
 // Tip integration
 import { buildTipContext, useTipEngine } from "./tui/tip-integration.js";
@@ -626,11 +628,19 @@ function createCommandRegistry(): CommandRegistry {
  * @param registry - Command registry to register commands into
  * @param pluginResult - Result from plugin initialization
  */
+interface PluginPromptScope {
+  cwd: string;
+  sessionId: string;
+  active: () => boolean;
+  allowedTools?: string[];
+}
+
 function registerPluginCommands(
   registry: CommandRegistry,
-  pluginResult: PluginInitResult
+  pluginResult: PluginInitResult,
+  submit: (prompt: string, allowedTools?: string[]) => Promise<void>
 ): () => void {
-  const commands = getPluginCommands(pluginResult.manager);
+  const commands = getPluginCommands(pluginResult.manager, submit);
   const removals: Array<() => void> = [];
   for (const cmd of commands) {
     try {
@@ -677,7 +687,6 @@ export function App({
     const registry = createToolRegistry();
     registerAllBuiltinTools(registry);
     registerGitTools(registry);
-    setBatchToolRegistry(registry);
     return registry;
   }, [toolRegistryProp]);
 
@@ -937,23 +946,6 @@ function AppContent({
   // ==========================================================================
   // Feature Integrations-
   // ==========================================================================
-
-  //: Sandbox integration for shell tool execution
-  const sandboxRef = useRef<ReturnType<typeof initializeSandbox> | null>(null);
-  useEffect(() => {
-    // Initialize sandbox on mount
-    sandboxRef.current = initializeSandbox({
-      workingDirectory,
-      allowNetwork: false,
-      allowFileSystem: true,
-      timeoutMs: 30000,
-    });
-
-    return () => {
-      // Cleanup sandbox on unmount
-      void cleanupSandbox();
-    };
-  }, [workingDirectory]);
 
   //: Resilience (circuit breaker, rate limiter, fallback)
   const [resilientProvider, setResilientProvider] = useState<ResilientProvider | null>(null);
@@ -1267,6 +1259,7 @@ function AppContent({
   // Wire up MCP Commands Hub (Phase 40)
   // ==========================================================================
   const mcpContext = useMcp();
+  const refreshMcp = mcpContext.reinitialize;
   useEffect(() => {
     const hub = mcpContext.hub;
     if (!hub || !agentLoopProp) return;
@@ -2506,9 +2499,12 @@ function AppContent({
     () => setCommandRegistryVersion((prev) => prev + 1),
     []
   );
+  const activeLoop = useRef(agentLoopProp);
+  activeLoop.current = agentLoopProp;
   const commandRegistry = useMemo(() => {
     const registry = createCommandRegistry();
     registry.register(createUpgradeCommand(version, setReleaseStatus));
+    registry.register(createToolModeCommand(() => activeLoop.current));
     return registry;
   }, []);
 
@@ -2519,6 +2515,17 @@ function AppContent({
   // Plugin initialization state
   // Note: pluginResult can be used for status display (plugin count, errors)
   // Note: pluginsLoading can be used for loading indicator
+  const [projectAccess, setProjectAccess] = useState<{ cwd: string; trusted: boolean }>();
+  const projectTrusted = useMemo(
+    () =>
+      projectAccess?.cwd === workingDirectory
+        ? projectAccess.trusted
+        : PathTrustManager.getInstance().isTrusted(workingDirectory),
+    [projectAccess, workingDirectory]
+  );
+  const pluginSubmit = useRef<
+    ((text: string, plugin: PluginPromptScope) => Promise<void>) | undefined
+  >(undefined);
   const [_pluginResult, setPluginResult] = useState<PluginInitResult | null>(null);
   const [_pluginsLoading, setPluginsLoading] = useState(true);
 
@@ -2532,9 +2539,10 @@ function AppContent({
     const loadPlugins = async () => {
       try {
         const result = await initializePlugins({
+          includeProject: projectTrusted,
           projectRoot: workingDirectory,
           autoTrust: false,
-          eagerLoad: false,
+          eagerLoad: true,
           includeBuiltin: true,
           includeUser: true,
           includeGlobal: true,
@@ -2544,7 +2552,29 @@ function AppContent({
           setPluginResult(result);
 
           // Register plugin commands into the registry
-          removeCommands = registerPluginCommands(commandRegistry, result);
+          removeCommands = registerPluginCommands(
+            commandRegistry,
+            result,
+            async (prompt, allowedTools) => {
+              const loop = activeLoop.current;
+              if (
+                cancelled ||
+                !pluginSubmit.current ||
+                !loop ||
+                loop.getWorkingDirectory() !== workingDirectory ||
+                (projectTrusted && !PathTrustManager.getInstance().isTrusted(workingDirectory))
+              )
+                throw new Error("The plugin command belongs to an inactive workspace.");
+              await pluginSubmit.current(prompt, {
+                cwd: workingDirectory,
+                sessionId: loop.getRuntimeSessionId(),
+                active: () =>
+                  !cancelled &&
+                  (!projectTrusted || PathTrustManager.getInstance().isTrusted(workingDirectory)),
+                allowedTools,
+              });
+            }
+          );
           bumpCommandRegistryVersion();
 
           // Log plugin loading results
@@ -2572,7 +2602,7 @@ function AppContent({
       bumpCommandRegistryVersion();
       disposePlugins();
     };
-  }, [commandRegistry, bumpCommandRegistryVersion, workingDirectory]);
+  }, [commandRegistry, bumpCommandRegistryVersion, workingDirectory, projectTrusted]);
 
   // Load user-defined commands from ~/.vellum/commands
   useEffect(() => {
@@ -2616,6 +2646,17 @@ function AppContent({
         return;
       }
 
+      if (event === "plugins:refresh") {
+        void refreshMcp();
+        const trusted = PathTrustManager.getInstance().isTrusted(workingDirectory);
+        setProjectAccess({ cwd: workingDirectory, trusted });
+        const lsp = getWorkspaceLspHub();
+        if (lsp) {
+          if (!trusted) await Promise.all(lsp.getServers().map(({ id }) => lsp.stopServer(id)));
+          await lsp.reloadConfig();
+        }
+        return;
+      }
       if (event === "settings:open") {
         const category = (data as { category?: string } | undefined)?.category;
         const allowed: readonly string[] = [
@@ -2641,7 +2682,7 @@ function AppContent({
         }
       }
     },
-    [exit, addMessage, setMessages, switchToSession]
+    [exit, addMessage, setMessages, switchToSession, workingDirectory, refreshMcp]
   );
 
   const contextProviderRef = useRef<DefaultContextProvider | null>(null);
@@ -3125,7 +3166,7 @@ function AppContent({
 
   // Handle message submission (for CommandInput onMessage)
   const handleMessage = useCallback(
-    async function sendMessage(text: string) {
+    async function sendMessage(text: string, plugin?: PluginPromptScope) {
       if (!text.trim()) return;
       // Keep the submitted prompt intact until the selected transcript is ready.
       await sessionTransitionRef.current;
@@ -3133,6 +3174,18 @@ function AppContent({
       // A message typed in that window starts a fresh turn as soon as it closes.
       if (taskSubmissionRef.current?.closing) await taskSubmissionRef.current.finished;
 
+      const checkPluginScope = () => {
+        if (
+          plugin &&
+          (!plugin.active() ||
+            agentLoopProp?.getWorkingDirectory() !== plugin.cwd ||
+            agentLoopProp?.getRuntimeSessionId() !== plugin.sessionId)
+        )
+          throw new Error("The plugin command belongs to an inactive chat.");
+      };
+      checkPluginScope();
+      if (plugin && taskSubmissionRef.current)
+        throw new Error("Start the plugin command in its active, idle chat.");
       const pendingQuestion = agentLoopProp?.getPendingUserPrompt();
       if (pendingQuestion && agentLoopProp) {
         const response = resolveFollowupResponse(text, pendingQuestion.suggestions ?? []);
@@ -3182,7 +3235,7 @@ function AppContent({
                   handler: async (value: string) => {
                     const saved = await saveCredential(value);
                     if (saved.kind !== "success") return saved;
-                    await sendMessage(text);
+                    await sendMessage(text, plugin);
                     return { kind: "success" };
                   },
                   onCancel: () => ({
@@ -3268,13 +3321,23 @@ function AppContent({
           );
         }
 
+        // Credentials and mode hooks can outlive the workspace that supplied this command.
+        checkPluginScope();
         // Add to input history
         addToHistory(processedText);
 
         // Preserve the order of the initial instruction and corrections typed during preparation.
-        agentLoopProp?.addMessage(createUserMessage([SessionParts.text(processedText)]), {
-          steeringBefore: earlierSteeringCount,
-        });
+        agentLoopProp?.addMessage(
+          createUserMessage(
+            [SessionParts.text(processedText)],
+            plugin?.allowedTools
+              ? { extra: { commandAllowedTools: plugin.allowedTools } }
+              : undefined
+          ),
+          {
+            steeringBefore: earlierSteeringCount,
+          }
+        );
 
         addMessage({ role: "user", content: processedText });
 
@@ -3462,6 +3525,7 @@ function AppContent({
     ]
   );
 
+  pluginSubmit.current = handleMessage;
   useEffect(() => () => shellRun.current?.abort(), []);
   const handleShell = useCallback(
     async (command: string) => {
@@ -4486,24 +4550,27 @@ function renderSidebarContent({
 
   return (
     <MouseInteractionScope enabled={mouseEnabled} onActivate={onActivate}>
-      <Box flexDirection="column" height="100%">
-        <SidebarHeader
-          panel={sidebarContent}
-          isFocused={isFocused}
-          mouseEnabled={mouseEnabled}
-          onSelectPanel={onSelectPanel}
-          onClose={onClose}
-        />
-        <Box flexGrow={1} minHeight={0} overflow="hidden">
-          {panelContent}
-        </Box>
-        <SystemStatusPanel
-          context={context}
-          compact={panelHeight < 14}
-          persistence={persistence}
-          snapshotCount={snapshots.snapshots.length}
-        />
-      </Box>
+      <SidebarFrame
+        header={
+          <SidebarHeader
+            panel={sidebarContent}
+            isFocused={isFocused}
+            mouseEnabled={mouseEnabled}
+            onSelectPanel={onSelectPanel}
+            onClose={onClose}
+          />
+        }
+        status={
+          <SystemStatusPanel
+            context={context}
+            compact={panelHeight < 14}
+            persistence={persistence}
+            snapshotCount={snapshots.snapshots.length}
+          />
+        }
+      >
+        {panelContent}
+      </SidebarFrame>
     </MouseInteractionScope>
   );
 }

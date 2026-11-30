@@ -50,11 +50,10 @@ afterEach(async () => {
  * Creates a session with specified number of messages for testing.
  *
  * @param messageCount - Number of messages to generate
- * @param sessionId - Optional session ID (auto-generated if not provided)
  * @returns Session with generated messages
  */
-function createLargeSession(messageCount: number, sessionId?: string): Session {
-  const id = sessionId || createId();
+function createLargeSession(messageCount: number): Session {
+  const id = createId();
   const now = new Date();
   const baseTimestamp = now.getTime();
 
@@ -181,17 +180,16 @@ describe("Session Performance Benchmarks", () => {
   });
 
   describe("List Performance", () => {
-    it("should list 100 sessions in < 100ms", async () => {
-      // Create 100 sessions
-      const sessions: Session[] = [];
-      for (let i = 0; i < 100; i++) {
-        sessions.push(createLargeSession(10, `session-${i.toString().padStart(3, "0")}`));
-      }
+    // Listing reads only the persisted index. Seed its on-disk format once so
+    // the benchmark measures listing without timing a hundred unrelated saves.
+    async function seedIndex(sessions: Session[]) {
+      const index = Object.fromEntries(sessions.map(({ metadata }) => [metadata.id, metadata]));
+      await fs.writeFile(path.join(tempDir, "index.json"), JSON.stringify(index));
+    }
 
-      // Save all sessions (sequentially to avoid index.json race condition)
-      for (const session of sessions) {
-        await storageManager.save(session);
-      }
+    it("should list 100 sessions in < 100ms", async () => {
+      const sessions = Array.from({ length: 100 }, () => createLargeSession(10));
+      await seedIndex(sessions);
 
       // Measure list performance
       const listService = new SessionListService(storageManager);
@@ -209,13 +207,13 @@ describe("Session Performance Benchmarks", () => {
     });
 
     it("should filter sessions efficiently", async () => {
-      // Create 50 sessions
-      for (let i = 0; i < 50; i++) {
+      const sessions = Array.from({ length: 50 }, (_, i) => {
         const session = createLargeSession(10);
         session.metadata.status = i % 2 === 0 ? "active" : "completed";
         session.metadata.tags = i % 3 === 0 ? ["important"] : [];
-        await storageManager.save(session);
-      }
+        return session;
+      });
+      await seedIndex(sessions);
 
       const listService = new SessionListService(storageManager);
       const [result, duration] = await measureTime(async () => {
@@ -301,18 +299,16 @@ describe("Session Performance Benchmarks", () => {
     });
 
     it("should handle concurrent operations", async () => {
-      const sessions = Array.from({ length: 10 }, (_, i) =>
-        createLargeSession(100, `concurrent-${i}`)
-      );
+      const sessions = Array.from({ length: 10 }, () => createLargeSession(100));
+      const secondManager = await StorageManager.create({ basePath: tempDir });
 
       const [, duration] = await measureTime(async () => {
-        // Save sequentially to avoid index race condition
-        // In real usage, concurrent saves are handled by locks at a higher level
-        for (const session of sessions) {
-          await storageManager.save(session);
-        }
+        await Promise.all(
+          sessions.map((session, i) => (i % 2 === 0 ? storageManager : secondManager).save(session))
+        );
       });
 
+      expect((await secondManager.getIndex()).size).toBe(sessions.length);
       expect(duration).toBeLessThan(2000);
       console.log(
         `✓ Concurrent save 10x100 messages: ${duration.toFixed(2)}ms (threshold: 2000ms)`

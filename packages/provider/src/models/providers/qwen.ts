@@ -16,6 +16,7 @@ const openQwen: Omit<ModelInfo, "id" | "name"> = {
 export const QWEN_MODELS: ModelInfo[] = [
   {
     id: "qwen4-max",
+    aliases: ["qwen4-max-preview"],
     name: "Qwen4 Max",
     provider: "qwen",
     contextWindow: 1_000_000,
@@ -30,23 +31,6 @@ export const QWEN_MODELS: ModelInfo[] = [
     description:
       "Output including thinking is limited to 262,144 tokens; the non-thinking ceiling is 131,072. Prices vary by region.",
     deprecated: false,
-  },
-  {
-    id: "qwen4-max-preview",
-    name: "Qwen4 Max Preview (Token Plan)",
-    provider: "qwen",
-    contextWindow: 1000000,
-    maxOutputTokens: 393216,
-    supportsTools: true,
-    supportsVision: true,
-    supportsReasoning: true,
-    supportsStreaming: true,
-    supportsPromptCache: false,
-    reasoningEfforts: ["none", "low", "medium", "xhigh"],
-    defaultReasoningEffort: "xhigh",
-    deprecated: false,
-    description:
-      "Token Plan only: configure its dedicated API key and https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1 endpoint. Preview ends 2026-11-25 (UTC+8). Output budget includes thinking; credit-based pricing is unknown.",
   },
   {
     id: "qwen3.8-max",

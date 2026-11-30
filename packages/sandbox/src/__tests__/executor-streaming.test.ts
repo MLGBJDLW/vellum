@@ -29,7 +29,10 @@ describe("sandbox output decoding", () => {
     vi.mocked(spawn).mockReturnValue(child as unknown as ChildProcess);
     vi.mocked(killProcessTree).mockRejectedValue(new Error("termination utility unavailable"));
     const controller = new AbortController();
-    const executor = new SandboxExecutor(configFromTrustPreset("default", process.cwd()));
+    const executor = new SandboxExecutor(
+      configFromTrustPreset("default", process.cwd()),
+      "subprocess"
+    );
     const pending = executor.execute("unused", [], { abortSignal: controller.signal });
     controller.abort();
     const result = await pending;
@@ -49,7 +52,10 @@ describe("sandbox output decoding", () => {
       stderr: new PassThrough(),
     });
     vi.mocked(spawn).mockReturnValue(child as unknown as ChildProcess);
-    const executor = new SandboxExecutor(configFromTrustPreset("default", process.cwd()));
+    const executor = new SandboxExecutor(
+      configFromTrustPreset("default", process.cwd()),
+      "subprocess"
+    );
     const pending = executor.execute("unused", [], { maxOutputBytes });
     for (const byte of Buffer.from("中文🙂")) {
       child.stdout.emit("data", Buffer.from([byte]));

@@ -52,6 +52,14 @@ describe("recallMemoryTool", () => {
   });
 
   describe("execute", () => {
+    it("finds saved keys by a partial name without loading unrelated values", async () => {
+      const directory = join(testDir, ".vellum", "memory", "default");
+      await writeFile(join(directory, "team-style.json"), "{}");
+      await writeFile(join(directory, "other.json"), "{}");
+      const result = await recallMemoryTool.execute({ namespace: "default", query: "style" }, ctx);
+      expect(result).toMatchObject({ success: true, output: { keys: ["team-style"] } });
+    });
+
     it("should recall existing memory from default namespace", async () => {
       // Create a memory file
       const memoryEntry: SavedMemoryEntry = {

@@ -78,7 +78,7 @@ function waitFor<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-async function readBody(
+export async function readBoundedBody(
   response: Response,
   maxBytes: number,
   signal: AbortSignal
@@ -199,7 +199,7 @@ export async function requestWeb(
               (response.status >= 500 && response.status < 600),
           });
         }
-        const body = await readBody(response, maxBytes, controller.signal);
+        const body = await readBoundedBody(response, maxBytes, controller.signal);
         return { status: response.status, statusText, headers: response.headers, body };
       } catch (error) {
         if (controller.signal.aborted) throw abortError();

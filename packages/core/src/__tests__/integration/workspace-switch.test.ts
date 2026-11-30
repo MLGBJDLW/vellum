@@ -7,6 +7,7 @@ import { AgentLoop, type AgentLoopConfig } from "../../agent/loop.js";
 import { PromptBuilder } from "../../prompts/prompt-builder.js";
 import { createUserMessage, LLM } from "../../session/index.js";
 import { UnifiedToolContainer } from "../../tool/container.js";
+import { createToolRegistry } from "../../tool/registry.js";
 
 vi.mock("../../session/index.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../session/index.js")>()),
@@ -77,6 +78,41 @@ describe("workspace transition through the agent tool loop", () => {
     loop.addMessage(createUserMessage([{ type: "text", text: "Switch to next and continue" }]));
     await loop.run();
   }
+
+  it("advertises an MCP tool registered after startup and drops it after disconnect", async () => {
+    const loop = createLoop({ includeMcpTools: true });
+    const registry = createToolRegistry();
+    registry.registerMcpTool(
+      "local",
+      {
+        name: "echo",
+        description: "Echo",
+        inputSchema: { type: "object", properties: { text: { type: "string" } } },
+      },
+      async () => "present"
+    );
+    const tool = registry.listMcpTools()[0];
+    if (!tool) throw new Error("Test tool missing");
+    loop.getToolExecutor().registerTool(tool);
+    vi.mocked(LLM.stream).mockImplementation(async function* () {
+      yield { type: "text", content: "Done" };
+      yield { type: "done", stopReason: "end_turn" };
+    });
+    await run();
+    expect(vi.mocked(LLM.stream).mock.calls.at(-1)?.[0].tools).toContainEqual({
+      name: tool.definition.name,
+      description: "Echo",
+      inputSchema: tool.definition.inputSchema,
+    });
+    loop.getToolExecutor().unregisterTool(tool.definition.name);
+    await run();
+    expect(
+      vi
+        .mocked(LLM.stream)
+        .mock.calls.at(-1)?.[0]
+        .tools?.some(({ name }) => name === tool.definition.name)
+    ).toBe(false);
+  });
 
   it("reloads the next prompt and tool context while preserving conversation and session", async () => {
     createLoop();

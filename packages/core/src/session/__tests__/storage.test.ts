@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 import * as zlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createUserMessage, SessionParts } from "../message.js";
 import {
   createStorageConfig,
   getDefaultStorageConfig,
@@ -12,7 +13,7 @@ import {
   StorageErrorType,
   StorageManager,
 } from "../storage.js";
-import type { Session, SessionMetadata } from "../types.js";
+import { addMessage, type Session, type SessionMetadata } from "../types.js";
 
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
@@ -597,6 +598,88 @@ describe("StorageManager", () => {
   }
 
   describe("save", () => {
+    it("rejects a stale independent edit or deletion and permits an intentional truncation", async () => {
+      const first = await StorageManager.create({ basePath: tempDir });
+      const second = await StorageManager.create({ basePath: tempDir, compressionEnabled: false });
+      const session = createTestSession();
+      const id = session.metadata.id;
+      await first.save(session);
+      const original = await first.load(id);
+      const other = await second.load(id);
+      const updated = addMessage(original, createUserMessage([SessionParts.text("first")]));
+      const stale = addMessage(other, createUserMessage([SessionParts.text("second")]));
+      await first.save(updated);
+      await expect(second.save(stale)).rejects.toMatchObject({
+        type: StorageErrorType.CONFLICT,
+        sessionId: id,
+      });
+      expect((await second.load(id)).messages).toEqual(updated.messages);
+      const latest = await second.load(id);
+      await second.save({ ...latest, messages: [] });
+      expect((await first.load(id)).messages).toEqual([]);
+      await first.delete(id);
+      await expect(second.save(latest)).rejects.toMatchObject({ type: StorageErrorType.CONFLICT });
+    });
+
+    it("round-trips extended legacy fields through a resumed save and archive", async () => {
+      const manager = await StorageManager.create({ basePath: tempDir });
+      const session = createTestSession();
+      const id = session.metadata.id;
+      const original = {
+        ...session,
+        extension: { format: 3 },
+        metadata: { ...session.metadata, custom: "legacy" },
+        messages: [
+          {
+            ...createUserMessage([SessionParts.text("hello")]),
+            extension: true,
+            parts: [{ type: "text", text: "hello", annotations: [1, 2] }],
+            metadata: { createdAt: 1, origin: "desktop" },
+          },
+        ],
+        checkpoints: [
+          {
+            id: "one",
+            sessionId: id,
+            messageIndex: 0,
+            createdAt: new Date(0).toISOString(),
+            label: "old",
+          },
+        ],
+      };
+      await fs.writeFile(path.join(tempDir, `${id}.json`), JSON.stringify(original));
+      const restored = await manager.load(id);
+      expect(restored.metadata.createdAt).toBeInstanceOf(Date);
+      await manager.save(addMessage(restored, createUserMessage([SessionParts.text("resumed")])));
+      await manager.archiveSession(id);
+      const archived = await manager.loadArchivedSession(id);
+      expect(archived).toMatchObject({
+        extension: original.extension,
+        metadata: { custom: "legacy", status: "archived" },
+        checkpoints: [{ label: "old" }],
+      });
+      expect(archived.messages[0]).toEqual(original.messages[0]);
+      expect(archived.messages).toHaveLength(2);
+    });
+
+    it("merges independent managers and serializes same-session save/delete", async () => {
+      const first = await StorageManager.create({ basePath: tempDir });
+      const second = await StorageManager.create({ basePath: tempDir, compressionEnabled: false });
+      const a = createTestSession(),
+        b = createTestSession({
+          metadata: createTestMetadata({ id: "123e4567-e89b-12d3-a456-426614174001" }),
+        });
+      await Promise.all([first.save(a), second.save(b)]);
+      expect([...(await second.getIndex()).keys()].sort()).toEqual(
+        [a.metadata.id, b.metadata.id].sort()
+      );
+      b.metadata.title = "Updated";
+      await Promise.all([first.save(b), second.save(b), first.delete(a.metadata.id)]);
+      expect((await first.load(b.metadata.id)).metadata.title).toBe("Updated");
+      expect(await fs.readdir(tempDir)).not.toContain(`${b.metadata.id}.json.gz`);
+      expect([...(await second.getIndex()).keys()]).toEqual([b.metadata.id]);
+    });
+
     it("should save session with compression enabled", async () => {
       const manager = await StorageManager.create({
         basePath: tempDir,
@@ -954,7 +1037,7 @@ describe("StorageManager", () => {
       for (let i = 0; i < 3; i++) {
         const session = createTestSession({
           metadata: createTestMetadata({
-            id: `1111111${i}-1111-1111-1111-111111111111`,
+            id: `1111111${i}-1111-4111-8111-111111111111`,
             lastActive: new Date(Date.now() - i * 1000),
           }),
         });

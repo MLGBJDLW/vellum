@@ -82,6 +82,10 @@ export interface McpHubOptions {
    * When provided, MCP tools will be registered for execution.
    */
   toolExecutor?: ToolExecutor;
+  /** Confirm the workspace still owns its connections before starting or invoking a server. */
+  canConnect?: (config: McpServerConfig) => boolean;
+  /** Cancels pending connection handshakes during workspace shutdown. */
+  signal?: AbortSignal;
 }
 
 // ConfigReadResult is imported from McpConfigManager
@@ -164,6 +168,7 @@ export class McpHub implements ConnectionProvider {
 
   // Tool Registry integration
   private toolRegistry?: ToolRegistry;
+  private readonly canConnect?: McpHubOptions["canConnect"];
   private toolExecutor?: ToolExecutor;
 
   // Configuration manager
@@ -201,6 +206,7 @@ export class McpHub implements ConnectionProvider {
     this.onEvent = options.onEvent;
     this.credentialManager = options.credentialManager;
     this.toolRegistry = options.toolRegistry;
+    this.canConnect = options.canConnect;
     this.toolExecutor = options.toolExecutor;
 
     // Set shared registry for static method backward compatibility
@@ -231,6 +237,8 @@ export class McpHub implements ConnectionProvider {
       capabilityDiscovery: this.capabilityDiscovery,
       oauthManager: this.oauthManager,
       protocolVersion: this.clientVersion,
+      canConnect: options.canConnect,
+      signal: options.signal,
       emitEvent: (event, data) => this.emitEvent(event, data),
     });
 
@@ -369,7 +377,7 @@ export class McpHub implements ConnectionProvider {
 
     // Dispose server registry (clears UID mappings)
     this.registry.dispose();
-    McpHub.sharedRegistry = undefined;
+    if (McpHub.sharedRegistry === this.registry) McpHub.sharedRegistry = undefined;
 
     // Dispose lifecycle manager (closes source file watchers)
     await this.lifecycle.dispose();
@@ -424,22 +432,6 @@ export class McpHub implements ConnectionProvider {
    * @param name - Server name to disconnect
    */
   async deleteConnection(name: string): Promise<void> {
-    // Unregister tools from ToolRegistry if available (before lifecycle cleanup)
-    const connection = this.connections.find((c) => c.server.name === name);
-    if (this.toolRegistry && connection?.server.uid) {
-      const unregisteredCount = this.toolRegistry.unregisterMcpTools(connection.server.uid);
-      if (unregisteredCount > 0) {
-        this.emitEvent(
-          "tool:unregistered" as never,
-          {
-            serverName: name,
-            count: unregisteredCount,
-          } as never
-        );
-      }
-    }
-
-    // Delegate to lifecycle for actual cleanup
     await this.lifecycle.deleteConnection(name);
   }
 
@@ -497,7 +489,12 @@ export class McpHub implements ConnectionProvider {
       deleteConnection: (name: string) => this.deleteConnection(name),
     };
 
-    await this.updater.updateConnections(provider, callbacks, newServers);
+    const allowed = this.canConnect
+      ? Object.fromEntries(
+          Object.entries(newServers).filter(([, config]) => this.canConnect?.(config))
+        )
+      : newServers;
+    await this.updater.updateConnections(provider, callbacks, allowed);
   }
 
   /**
@@ -588,7 +585,10 @@ export class McpHub implements ConnectionProvider {
    * @returns Connection or undefined
    */
   getConnection(name: string): McpConnection | undefined {
-    return this.connections.find((c) => c.server.name === name);
+    const connection = this.connections.find((c) => c.server.name === name);
+    if (connection && this.canConnect && !this.canConnect(JSON.parse(connection.server.config)))
+      return undefined;
+    return connection;
   }
 
   /**

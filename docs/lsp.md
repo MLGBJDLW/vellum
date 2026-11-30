@@ -154,6 +154,8 @@ When a language server is not found on your system, Vellum can automatically ins
 
 > **Note:** Servers with `system` install method require manual installation via your OS package manager, official installers, or language-specific tooling.
 
+Language server tools are available in interactive chat and `vellum run`. Use `/trust` in chat to enable language server processes and project configuration for the workspace.
+
 ### Disabling Auto-Install
 
 To disable automatic installation globally:

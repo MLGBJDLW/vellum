@@ -100,6 +100,8 @@ export interface ToolDefinition<TInput extends z.ZodType> {
 export interface ToolContext {
   /** Current working directory for the tool */
   workingDir: string;
+  /** Report a completed text edit to workspace services, after permission and disk write. */
+  onFileWritten?: (path: string, before: string | undefined, after: string) => void;
   /** Parent-only workspace transition, supplied by runtimes that can reload project services. */
   switchWorkspace?: (path: string, signal: AbortSignal) => Promise<string>;
   /** Identifier for the current session */

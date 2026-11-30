@@ -9,9 +9,9 @@
  */
 
 import { z } from "zod";
-import { CDPConnectionError, CloudMetadataError, PrivateIPError } from "../errors/web.js";
+import { CloudMetadataError, PrivateIPError } from "../errors/web.js";
 import { defineTool, fail, ok } from "../types/index.js";
-import type { ToolResult } from "../types/tool.js";
+import type { ToolContext, ToolResult } from "../types/tool.js";
 import { isCloudMetadata, validateUrlWithDNS } from "./security/url-validator.js";
 
 /** Playwright browser instance type (generic for when not installed) */
@@ -89,9 +89,11 @@ export interface BrowserOutput {
   };
 }
 
-/** Singleton browser instance for session reuse */
-let browserInstance: Browser | null = null;
-let pageInstance: Page | null = null;
+// Each page has its own Playwright browser context. Session queues prevent
+// concurrent navigation, input, and close operations from racing on a page.
+let browserPromise: Promise<Browser> | undefined;
+const pages = new Map<string, Page>();
+const pending = new Map<string, Promise<unknown>>();
 let playwrightModule: PlaywrightModule | null = null;
 
 /**
@@ -112,94 +114,33 @@ async function loadPlaywright(): Promise<PlaywrightModule | null> {
   }
 }
 
-/**
- * Connect to a remote browser via CDP (Chrome DevTools Protocol)
- */
-async function connectViaCDP(endpoint: string): Promise<Browser> {
-  try {
-    const playwright = await loadPlaywright();
-    if (!playwright) {
-      throw new Error("Playwright not available");
-    }
-    return await playwright.chromium.connectOverCDP(endpoint);
-  } catch (error) {
-    throw new CDPConnectionError(endpoint, error instanceof Error ? error.message : String(error));
-  }
-}
-
-/**
- * Get or create browser instance
- * @param config - Optional configuration for browser connection
- * @param config.cdpEndpoint - CDP endpoint URL for remote browser connection
- */
-async function getBrowser(config?: { cdpEndpoint?: string }): Promise<Browser | null> {
-  // CDP remote connection (creates new connection each time)
-  if (config?.cdpEndpoint) {
-    return connectViaCDP(config.cdpEndpoint);
-  }
-
-  // Local browser singleton
-  if (browserInstance) {
-    return browserInstance;
-  }
-
-  const playwright = await loadPlaywright();
-  if (!playwright) {
-    return null;
-  }
-
-  try {
-    browserInstance = await playwright.chromium.launch({
-      headless: true,
+async function getPage(sessionId: string, playwright: PlaywrightModule): Promise<Page> {
+  const existing = pages.get(sessionId);
+  if (existing && !existing.isClosed()) return existing;
+  browserPromise ??= playwright.chromium
+    .launch({ headless: true })
+    .then((browser: Browser) => {
+      const current = browserPromise;
+      browser.once("disconnected", () => {
+        if (browserPromise === current) browserPromise = undefined;
+      });
+      return browser;
+    })
+    .catch((error: unknown) => {
+      browserPromise = undefined;
+      throw error;
     });
-    return browserInstance;
-  } catch {
-    return null;
-  }
+  const browser = await browserPromise;
+  if (!browser) throw new Error("Failed to initialize browser");
+  const page = await browser.newPage();
+  pages.set(sessionId, page);
+  return page;
 }
 
-/**
- * Get or create page instance
- */
-async function getPage(): Promise<Page | null> {
-  const browser = await getBrowser();
-  if (!browser) {
-    return null;
-  }
-
-  if (pageInstance) {
-    return pageInstance;
-  }
-
-  try {
-    pageInstance = await browser.newPage();
-    return pageInstance;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Close browser and clean up resources
- */
-async function closeBrowser(): Promise<void> {
-  if (pageInstance) {
-    try {
-      await pageInstance.close();
-    } catch {
-      // Ignore close errors
-    }
-    pageInstance = null;
-  }
-
-  if (browserInstance) {
-    try {
-      await browserInstance.close();
-    } catch {
-      // Ignore close errors
-    }
-    browserInstance = null;
-  }
+async function closeSession(sessionId: string): Promise<void> {
+  const page = pages.get(sessionId);
+  pages.delete(sessionId);
+  await page?.close().catch(() => {});
 }
 
 /**
@@ -364,6 +305,67 @@ function handleBrowserError(error: unknown, action: string): ToolResult<BrowserO
   return fail("Unknown error occurred during browser action");
 }
 
+async function runBrowserAction(
+  input: BrowserParams,
+  ctx: ToolContext
+): Promise<ToolResult<BrowserOutput>> {
+  if (ctx.abortSignal.aborted) return fail("Operation was cancelled");
+  const startTime = Date.now();
+
+  // Handle close action specially
+  if (input.action === "close") {
+    await closeSession(ctx.sessionId);
+    return ok({
+      action: "close",
+      success: true,
+      timing: { duration: Date.now() - startTime },
+    });
+  }
+
+  // Check if Playwright is available
+  const playwright = await loadPlaywright();
+  if (!playwright?.chromium) {
+    return fail(
+      "Playwright is not installed. Install it with: npm install playwright && npx playwright install chromium"
+    );
+  }
+
+  const timeout = input.timeout ?? 30000;
+  const signal = AbortSignal.any([ctx.abortSignal, AbortSignal.timeout(timeout)]);
+  const stop = () => {
+    void closeSession(ctx.sessionId);
+  };
+  try {
+    const page = await getPage(ctx.sessionId, playwright);
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) {
+      await closeSession(ctx.sessionId);
+      signal.throwIfAborted();
+    }
+    page.setDefaultTimeout(input.timeout ?? 30000);
+    switch (input.action) {
+      case "navigate":
+        return await handleNavigate(page, input.url, startTime);
+      case "screenshot":
+        return await handleScreenshot(page, input.fullPage ?? false, startTime);
+      case "click":
+        return await handleClick(page, input.selector, startTime);
+      case "type":
+        return await handleType(page, input.selector, input.text, startTime);
+      case "evaluate":
+        return await handleEvaluate(page, input.script, startTime);
+      default:
+        return fail(`Unknown action: ${input.action}`);
+    }
+  } catch (error) {
+    if (signal.aborted)
+      return fail(ctx.abortSignal.aborted ? "Operation was cancelled" : "Browser action timed out");
+    return handleBrowserError(error, input.action);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 /**
  * Browser tool implementation
  *
@@ -411,54 +413,14 @@ export const browserTool = defineTool({
       return fail(`Permission denied: cannot perform browser action '${input.action}'`);
     }
 
-    const startTime = Date.now();
-
-    // Handle close action specially
-    if (input.action === "close") {
-      await closeBrowser();
-      return ok({
-        action: "close",
-        success: true,
-        timing: { duration: Date.now() - startTime },
-      });
-    }
-
-    // Check if Playwright is available
-    const playwright = await loadPlaywright();
-    if (!playwright) {
-      return fail(
-        "Playwright is not installed. Install it with: npm install playwright && npx playwright install chromium"
-      );
-    }
-
-    // Get page instance
-    const page = await getPage();
-    if (!page) {
-      return fail(
-        "Failed to initialize browser. Ensure Playwright browsers are installed: npx playwright install chromium"
-      );
-    }
-
-    // Set default timeout
-    page.setDefaultTimeout(input.timeout ?? 30000);
-
+    const previous = pending.get(ctx.sessionId);
+    const action = (previous ?? Promise.resolve()).then(() => runBrowserAction(input, ctx));
+    pending.set(ctx.sessionId, action);
     try {
-      switch (input.action) {
-        case "navigate":
-          return await handleNavigate(page, input.url, startTime);
-        case "screenshot":
-          return await handleScreenshot(page, input.fullPage ?? false, startTime);
-        case "click":
-          return await handleClick(page, input.selector, startTime);
-        case "type":
-          return await handleType(page, input.selector, input.text, startTime);
-        case "evaluate":
-          return await handleEvaluate(page, input.script, startTime);
-        default:
-          return fail(`Unknown action: ${input.action}`);
-      }
-    } catch (error) {
-      return handleBrowserError(error, input.action);
+      return await action;
+    } finally {
+      if (pending.get(ctx.sessionId) === action) pending.delete(ctx.sessionId);
+      await closeIdleBrowser();
     }
   },
 
@@ -468,10 +430,20 @@ export const browserTool = defineTool({
   },
 });
 
-/**
- * Clean up browser resources
- * Call this when shutting down the application
- */
-export async function cleanupBrowser(): Promise<void> {
-  await closeBrowser();
+async function closeIdleBrowser(): Promise<void> {
+  if (pending.size || pages.size || !browserPromise) return;
+  const browser = browserPromise;
+  browserPromise = undefined;
+  await browser.then((instance) => instance.close()).catch(() => {});
+}
+
+/** Release an agent's browser context, or all contexts on application shutdown. */
+export async function cleanupBrowser(sessionId?: string): Promise<void> {
+  if (sessionId !== undefined) {
+    await closeSession(sessionId);
+  } else {
+    await Promise.allSettled([...pending.values()]);
+    await Promise.all([...pages.keys()].map(closeSession));
+  }
+  await closeIdleBrowser();
 }

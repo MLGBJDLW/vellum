@@ -150,7 +150,10 @@ export class SkillManager {
     const scans = this.loader.getAllScans();
 
     // Match against context (already sorted by score descending)
-    const matches = this.matcher.matchAll(scans, context);
+    const matches = this.matcher.matchAll(
+      scans.filter((scan) => this.checkPermission(scan.name) === "allow"),
+      context
+    );
 
     // Apply maxActiveSkills limit (default: 10)
     const maxActive = this.config.maxActiveSkills ?? 10;
@@ -208,6 +211,11 @@ export class SkillManager {
   getAllSkills(): SkillScan[] {
     this.ensureInitialized();
     return this.loader.getAllScans();
+  }
+
+  /** Refresh after an external installer updates the workspace. */
+  async refresh(): Promise<number> {
+    return this.loader.reinitialize();
   }
 
   /**

@@ -94,6 +94,8 @@ export interface SkillLoaded extends SkillScan {
   examples: string;
   /** ## References section content (markdown links/descriptions) */
   referencesSection: string;
+  /** Complete Markdown body, including non-Vellum headings. */
+  body?: string;
   /** Raw SKILL.md content for fallback */
   raw: string;
   /** Timestamp when skill was loaded */

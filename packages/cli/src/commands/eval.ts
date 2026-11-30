@@ -6,16 +6,26 @@
  * @module cli/commands/eval
  */
 
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { APPROVAL_POLICIES, type ApprovalPolicy } from "@vellum/core";
 import {
+  type AgentExecutor,
+  createMockAgentExecutor,
   type Difficulty,
   EvalRunner,
+  emptyTokenUsage,
   type RunOptions,
   type RunResult,
   type TaskFilter,
 } from "@vellum/eval";
+import { getDefaultModelId, getSupportedProviders } from "@vellum/provider";
+import { killProcessTree } from "@vellum/sandbox";
 import chalk from "chalk";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 
 /**
  * Helper to collect multiple option values into an array.
@@ -29,8 +39,8 @@ function collect(value: string, previous: string[]): string[] {
  * @throws Error if value is not a valid integer
  */
 function parseIntOption(value: string): number {
-  const parsed = parseInt(value, 10);
-  if (Number.isNaN(parsed)) {
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
     throw new Error(`Invalid number: ${value}`);
   }
   return parsed;
@@ -41,8 +51,8 @@ function parseIntOption(value: string): number {
  * @throws Error if value is not a valid number
  */
 function parseFloatOption(value: string): number {
-  const parsed = parseFloat(value);
-  if (Number.isNaN(parsed)) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
     throw new Error(`Invalid number: ${value}`);
   }
   return parsed;
@@ -63,6 +73,8 @@ interface EvalOptions {
   report?: string;
   tasksDir?: string;
   quiet?: boolean;
+  approval?: ApprovalPolicy;
+  allowTestCommand?: boolean;
 }
 
 /**
@@ -91,12 +103,104 @@ function buildFilter(taskId: string | undefined, options: EvalOptions): TaskFilt
   return filter;
 }
 
+/** Run each trial in its own process so cwd and all workspace services belong to the fixture. */
+function headlessExecutor(approval?: ApprovalPolicy): AgentExecutor {
+  let interrupted = false;
+  return {
+    async execute(prompt, env, { model, providerType, timeout }) {
+      if (interrupted) throw new Error("Evaluation interrupted.");
+      const started = Date.now();
+      const entry = process.argv[1];
+      if (!entry) throw new Error("Cannot resolve the Vellum executable.");
+      const args = [
+        ...process.execArgv,
+        resolve(entry),
+        "run",
+        "--output-format",
+        "stream-json",
+        "--provider",
+        providerType,
+        "--model",
+        model,
+      ];
+      if (approval) args.push("--approval", approval);
+      const child = spawn(process.execPath, args, {
+        cwd: env.workingDir,
+        stdio: ["pipe", "pipe", "inherit"],
+        windowsHide: true,
+        detached: process.platform !== "win32",
+      });
+      const closed = once(child, "close");
+      // Spawn failures can arrive before stdout finishes draining.
+      void closed.catch(() => {});
+      let termination: Promise<void> | undefined;
+      const stop = () => {
+        if (child.pid)
+          termination ??= killProcessTree(child.pid).catch(() => {
+            child.kill("SIGKILL");
+          });
+      };
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        stop();
+      }, timeout);
+      const onInterrupt = () => {
+        interrupted = true;
+        stop();
+      };
+      process.once("SIGINT", onInterrupt);
+      process.once("SIGTERM", onInterrupt);
+      const text: string[] = [];
+      const lines = createInterface({ input: child.stdout });
+      // A CLI startup error may close stdin before the prompt is written.
+      child.stdin.on("error", () => {});
+      child.stdin.end(prompt);
+      try {
+        const result = {
+          success: false,
+          turns: 0,
+          toolCalls: 0,
+          tokenUsage: emptyTokenUsage(),
+          errors: [] as string[],
+        };
+        for await (const line of lines) {
+          const event = JSON.parse(line);
+          if (event.type === "text") text.push(event.text);
+          if (event.type === "result") {
+            result.success = event.success;
+            result.turns = event.turns;
+            result.toolCalls = event.toolCalls;
+            result.tokenUsage = event.tokenUsage;
+            if (event.error) result.errors.push(event.error);
+          }
+        }
+        const [code] = await closed;
+        if (timedOut) result.errors.push("Agent timed out.");
+        if (interrupted) result.errors.push("Evaluation interrupted.");
+        result.success &&= code === 0 && !timedOut && !interrupted;
+        return { ...result, stdout: text.join(""), durationMs: Date.now() - started };
+      } finally {
+        clearTimeout(timer);
+        process.removeListener("SIGINT", onInterrupt);
+        process.removeListener("SIGTERM", onInterrupt);
+        lines.close();
+        if (child.exitCode === null && child.signalCode === null) stop();
+        await Promise.all([closed, termination]);
+      }
+    },
+  };
+}
+
 /**
  * Run the evaluation with the given options.
  */
 async function runEval(taskId: string | undefined, options: EvalOptions): Promise<void> {
   const runner = new EvalRunner({
     tasksDir: options.tasksDir,
+    regressionThreshold: options.regressionThreshold,
+    allowTestCommands: options.allowTestCommand,
+    agentExecutor: options.mock ? createMockAgentExecutor() : headlessExecutor(options.approval),
   });
 
   // Setup progress logging if not quiet
@@ -123,12 +227,14 @@ async function runEval(taskId: string | undefined, options: EvalOptions): Promis
     });
   }
 
+  if (options.mock) console.error("Mock evaluation: no model or agent tools are used.");
+
   // Build run options
   const runOptions: RunOptions = {
     runs: options.runs ?? 3,
     useMock: options.mock ?? false,
     providerType: options.provider ?? "anthropic",
-    model: options.model ?? "claude-sonnet-4-6",
+    model: options.model ?? getDefaultModelId(options.provider ?? "anthropic") ?? undefined,
     baseline: options.baseline,
     failOnRegression: options.failOnRegression ?? false,
     regressionThreshold: options.regressionThreshold ?? 0.1,
@@ -151,10 +257,8 @@ async function runEval(taskId: string | undefined, options: EvalOptions): Promis
         console.log(`  Errors: ${chalk.red(result.errors.slice(0, 3).join(", "))}`);
       }
 
-      // Exit with error if task failed and fail-on-regression is set
-      if (!result.pass && options.failOnRegression) {
-        process.exit(1);
-      }
+      if (options.report) await writeFile(options.report, JSON.stringify(result, null, 2), "utf-8");
+      if (!result.pass) process.exitCode = 1;
     } else {
       // Run suite
       const filter = buildFilter(taskId, options);
@@ -177,15 +281,17 @@ async function runEval(taskId: string | undefined, options: EvalOptions): Promis
         console.log(chalk.green(`📄 Report saved to: ${options.report}`));
       }
 
+      if (report.overall.passed !== report.overall.total) process.exitCode = 1;
+
       // Check for regression failures
       if (options.failOnRegression && runner.getReporter().hasRegressions(report)) {
         console.error(chalk.red("\n❌ Regression detected - exiting with error"));
-        process.exit(1);
+        process.exitCode = 1;
       }
     }
   } catch (error) {
     console.error(chalk.red(`\n❌ Evaluation failed: ${error}`));
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
@@ -200,15 +306,26 @@ export function createEvalCommand(): Command {
     .option("--category <category>", "Filter by category (e.g., 'coding:bugfix')")
     .option("--difficulty <level>", "Filter by difficulty (easy, medium, hard)")
     .option("--tag <tag>", "Filter by tag (repeatable)", collect, [])
-    .option("--provider <name>", "LLM provider to use", "anthropic")
-    .option("--model <name>", "Model to use", "claude-sonnet-4-6")
+    .addOption(
+      new Option("--provider <name>", "LLM provider to use")
+        .choices(getSupportedProviders())
+        .default("anthropic")
+    )
+    .addOption(
+      new Option("--approval <policy>", "Headless agent approval policy").choices(APPROVAL_POLICIES)
+    )
+    .option("--allow-test-command", "Allow fixture test commands to execute on the host")
+    .option("--model <name>", "Model to use (defaults to the selected provider)")
     .option("--mock", "Use mock provider (for testing)")
     .option("--runs <n>", "Number of runs per task", parseIntOption, 3)
     .option("--baseline <path>", "Baseline JSON for regression comparison")
     .option("--fail-on-regression", "Exit with code 1 if regression detected")
     .option("--regression-threshold <n>", "avgScore drop threshold", parseFloatOption, 0.1)
     .option("--report <path>", "Save JSON report to file")
-    .option("--tasks-dir <path>", "Directory containing task definitions", "./tasks")
+    .option(
+      "--tasks-dir <path>",
+      "Use trusted task definitions from this directory (defaults to bundled tasks)"
+    )
     .option("--quiet", "Suppress progress output")
     .action(async (taskId: string | undefined, options: EvalOptions) => {
       await runEval(taskId, options);

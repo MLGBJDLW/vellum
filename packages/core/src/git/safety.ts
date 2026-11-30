@@ -64,7 +64,12 @@ const SENSITIVE_ENV_VARS = [
 ] as const;
 
 /** Only fixed snapshot routing and non-interactive settings may reach simple-git. */
-export const SNAPSHOT_GIT_ENV_KEYS = ["GIT_TERMINAL_PROMPT", "GIT_DIR", "GIT_WORK_TREE"] as const;
+export const SNAPSHOT_GIT_ENV_KEYS = [
+  "GIT_TERMINAL_PROMPT",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+] as const;
 
 /**
  * Normalizes a path for comparison by resolving it and converting to lowercase

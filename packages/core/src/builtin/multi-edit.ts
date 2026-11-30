@@ -146,7 +146,7 @@ function applyEdit(lines: string[], edit: EditOperation): EditResult {
   switch (edit.type) {
     case "insert": {
       // Insert content at the specified line
-      const newLines = (edit.content ?? "").split("\n");
+      const newLines = (edit.content ?? "").split(/\r?\n/);
       lines.splice(startIdx, 0, ...newLines);
       return {
         type: "insert",
@@ -172,7 +172,7 @@ function applyEdit(lines: string[], edit: EditOperation): EditResult {
       const endLine = edit.endLine ?? edit.startLine;
       const endIdx = endLine;
       const deleteCount = endIdx - startIdx;
-      const newLines = (edit.content ?? "").split("\n");
+      const newLines = (edit.content ?? "").split(/\r?\n/);
       lines.splice(startIdx, deleteCount, ...newLines);
       return {
         type: "replace",
@@ -237,7 +237,7 @@ export const multiEditTool = defineTool({
       // Read the file
       const content = await readFile(resolvedPath, { encoding: "utf-8" });
       const originalContent = content; // Capture for diff generation
-      const lines = content.split("\n");
+      const lines = content.split(/\r?\n/);
       const originalLineCount = lines.length;
 
       // Validate all edits before applying
@@ -259,7 +259,7 @@ export const multiEditTool = defineTool({
       // Reverse results to match original order
       editResults.reverse();
 
-      const newContent = lines.join("\n");
+      const newContent = lines.join(content.includes("\r\n") ? "\r\n" : "\n");
       const newLineCount = lines.length;
 
       // Generate diff metadata if content changed
@@ -288,6 +288,7 @@ export const multiEditTool = defineTool({
       // Write if not dry run
       if (!input.dryRun) {
         await writeFile(resolvedPath, newContent, { encoding: "utf-8" });
+        ctx.onFileWritten?.(resolvedPath, content, newContent);
       }
 
       return ok({

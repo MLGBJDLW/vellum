@@ -444,6 +444,7 @@ export function pruneToolOutputs(
     return {
       ...message,
       content: newContent,
+      tokens: undefined,
     };
   });
 

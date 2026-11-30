@@ -32,8 +32,14 @@ vi.mock("simple-git", () => {
   };
 });
 
+vi.mock("node:fs/promises", async (load) => ({
+  ...(await load<typeof import("node:fs/promises")>()),
+  realpath: async (file: string) => file,
+}));
+
 vi.mock("node:fs", () => ({
   existsSync: vi.fn().mockReturnValue(true),
+  statSync: vi.fn(() => ({ isFile: () => false })),
 }));
 
 // =============================================================================
@@ -296,10 +302,10 @@ describe("GitOperations", () => {
 
   describe("diffNames()", () => {
     it("should parse status codes correctly", async () => {
-      mockGit.raw.mockResolvedValue("M\tsrc/file.ts\nA\tsrc/new.ts\nD\tsrc/old.ts");
+      mockGit.raw.mockResolvedValue("M\0src/file.ts\0A\0src/new.ts\0D\0src/old.ts");
       const ops = new GitOperations(testWorkDir);
 
-      const result = await ops.diffNames("g".repeat(40));
+      const result = await ops.diffNames("g".repeat(40), "a".repeat(40));
 
       expect(result.ok).toBe(true);
       if (result.ok) {
@@ -311,10 +317,10 @@ describe("GitOperations", () => {
     });
 
     it("should handle renamed files with R status", async () => {
-      mockGit.raw.mockResolvedValue("R100\told/path.ts\tnew/path.ts");
+      mockGit.raw.mockResolvedValue("R100\0old/path.ts\0new/path.ts");
       const ops = new GitOperations(testWorkDir);
 
-      const result = await ops.diffNames("h".repeat(40));
+      const result = await ops.diffNames("h".repeat(40), "a".repeat(40));
 
       expect(result.ok).toBe(true);
       if (result.ok) {
@@ -328,7 +334,7 @@ describe("GitOperations", () => {
     });
 
     it("should handle copied files with C status", async () => {
-      mockGit.raw.mockResolvedValue("C100\toriginal.ts\tcopy.ts");
+      mockGit.raw.mockResolvedValue("C100\0original.ts\0copy.ts");
       const ops = new GitOperations(testWorkDir);
 
       const result = await ops.diffNames("i".repeat(40));
@@ -376,11 +382,13 @@ describe("GitOperations", () => {
       await ops.diffNames(hash);
 
       expect(mockGit.raw).toHaveBeenCalledWith([
-        "diff-tree",
-        "--no-commit-id",
+        "diff",
         "--name-status",
-        "-r",
+        "-z",
+        "-M",
+        "--cached",
         hash,
+        "--",
       ]);
     });
   });
@@ -416,7 +424,7 @@ describe("GitOperations", () => {
 
       await ops.diffUnified(hash);
 
-      expect(mockGit.diff).toHaveBeenCalledWith([hash]);
+      expect(mockGit.diff).toHaveBeenCalledWith(["--cached", hash, "--"]);
     });
 
     it("should return Err on failure", async () => {
@@ -489,6 +497,10 @@ describe("GitOperations", () => {
   // ===========================================================================
 
   describe("checkoutFile()", () => {
+    beforeEach(() => {
+      mockGit.raw.mockResolvedValue("blob\n");
+    });
+
     it("should call git checkout with correct args", async () => {
       const hash = "t".repeat(40);
       mockGit.checkout.mockResolvedValue(undefined);
@@ -496,7 +508,7 @@ describe("GitOperations", () => {
 
       await ops.checkoutFile(hash, "src/file.ts");
 
-      expect(mockGit.checkout).toHaveBeenCalledWith([hash, "--", "src/file.ts"]);
+      expect(mockGit.checkout).toHaveBeenCalledWith([hash, "--", ":(literal)src/file.ts"]);
     });
 
     it("should return Ok on success", async () => {
@@ -527,7 +539,7 @@ describe("GitOperations", () => {
 
       await ops.checkoutFile(hash, "src/nested/file.ts");
 
-      expect(mockGit.checkout).toHaveBeenCalledWith([hash, "--", "src/nested/file.ts"]);
+      expect(mockGit.checkout).toHaveBeenCalledWith([hash, "--", ":(literal)src/nested/file.ts"]);
     });
   });
 

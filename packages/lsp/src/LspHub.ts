@@ -146,7 +146,9 @@ export class LspHub {
   async reloadConfig(): Promise<void> {
     const projectPath = await this.options.getProjectConfigPath?.();
     const workspaceRoot = projectPath ? dirname(dirname(projectPath)) : process.cwd();
-    this.config = await loadLspConfig(workspaceRoot);
+    this.config = await loadLspConfig(
+      this.options.canStartServer?.() === false ? undefined : workspaceRoot
+    );
     this.emitEvent("config:reloaded", {
       serverIds: Object.keys(this.config.servers),
     });
@@ -200,6 +202,8 @@ export class LspHub {
   }
 
   async startServer(serverId: string, workspaceRoot?: string): Promise<LspServer> {
+    if (this.options.canStartServer && !this.options.canStartServer())
+      throw new Error("Trust this workspace before starting a language server.");
     await this.initialize();
     if (!this.config) {
       throw new Error("LSP config not loaded");
@@ -287,6 +291,8 @@ export class LspHub {
           requestTimeoutMs: this.config.requestTimeoutMs,
         });
 
+        if (this.options.canStartServer && !this.options.canStartServer())
+          throw new Error("Workspace trust changed before language server startup.");
         await client.start();
 
         entry.connection = client;
@@ -402,7 +408,7 @@ export class LspHub {
     serverId: string,
     filePath: string
   ): Promise<LanguageClient | undefined> {
-    if (!this.config) return undefined;
+    if (!this.config || this.options.canStartServer?.() === false) return undefined;
 
     const config = getServerConfig(this.config, serverId);
     if (!config || !config.enabled || this.config.disabled.includes(serverId)) {
@@ -485,15 +491,29 @@ export class LspHub {
     return matching;
   }
 
+  /** Refresh already-running workspace servers without launching a process for an edit. */
+  async diagnosticsAfterWrite(filePath: string, before: string | undefined, after: string) {
+    if (this.options.canStartServer && !this.options.canStartServer()) return;
+    const clients = this.resolveServersForFile(filePath).flatMap((id) => {
+      const client = this.servers.get(id)?.connection;
+      return client?.isAlive() ? [client] : [];
+    });
+    if (!clients.length) return;
+    const reports = await Promise.all(
+      clients.map((client) => client.errorsAfterWrite(filePath, before, after).catch(() => []))
+    );
+    const errors = [
+      ...new Map(reports.flat().map((error) => [JSON.stringify(error), error])).values(),
+    ];
+    if (!errors.length) return;
+    return { path: filePath, errors: errors.slice(0, 12), total: errors.length };
+  }
+
   /**
    * Get diagnostics from all applicable LSP servers.
    * In multi-client mode, aggregates and deduplicates results.
    */
   async diagnostics(filePath: string): Promise<MergedDiagnostics> {
-    const cacheKey = `diagnostics:${filePath}`;
-    const cached = this.cache.get(cacheKey);
-    if (cached) return cached as MergedDiagnostics;
-
     const connections = await this.getConnectionsForFile(filePath);
     if (connections.length === 0) {
       return { diagnostics: [], sources: [] };
@@ -531,7 +551,6 @@ export class LspHub {
       sources,
     };
 
-    this.cache.set(cacheKey, result);
     return result;
   }
 

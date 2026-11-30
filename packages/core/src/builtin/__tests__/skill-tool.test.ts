@@ -2,9 +2,12 @@
  * Tests for skill tool
  */
 
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SkillManager } from "../../skill/manager.js";
+import { SkillManager } from "../../skill/manager.js";
 import type { SkillConfig, SkillLoaded } from "../../skill/types.js";
 import type { ToolContext } from "../../types/tool.js";
 import {
@@ -54,7 +57,7 @@ function createLoadedSkill(overrides: Partial<SkillLoaded> = {}): SkillLoaded {
     antiPatterns: "",
     examples: "## Examples\n```ts\nconst x = 1;\n```",
     referencesSection: "",
-    raw: "",
+    raw: "## Rules\nUse pytest.\n\n## Patterns\nAAA\n\n## Examples\npytest",
     frontmatter: {
       name: "test-skill",
       description: "A test skill",
@@ -101,12 +104,12 @@ describe("skillTool", () => {
       expect(skillTool.definition.description).toBeTruthy();
     });
 
-    it("should validate name parameter as required", () => {
+    it("should allow listing without a name", () => {
       const validResult = skillParamsSchema.safeParse({ name: "test-skill" });
       expect(validResult.success).toBe(true);
 
-      const invalidResult = skillParamsSchema.safeParse({});
-      expect(invalidResult.success).toBe(false);
+      const listResult = skillParamsSchema.safeParse({});
+      expect(listResult.success).toBe(true);
     });
 
     it("should reject empty name", () => {
@@ -210,7 +213,7 @@ describe("skillTool", () => {
       }
     });
 
-    it("should allow when checkPermission is not available (backward compat)", async () => {
+    it("should decline ask-only skills when confirmation is unavailable", async () => {
       const mockManager = createMockSkillManager({
         loadSkill: vi.fn().mockResolvedValue(createLoadedSkill()),
       });
@@ -227,7 +230,7 @@ describe("skillTool", () => {
 
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.output.success).toBe(true);
+        expect(result.output.success).toBe(false);
       }
     });
   });
@@ -251,6 +254,39 @@ describe("skillTool", () => {
         expect(result.output.success).toBe(false);
         expect(result.output.error).toContain("Skill not found");
         expect(result.output.error).toContain("nonexistent-skill");
+      }
+    });
+
+    it("refreshes an installed universal skill and preserves its full Markdown and resource path", async () => {
+      const cwd = await mkdtemp(join(tmpdir(), "vellum-skill-test-"));
+      try {
+        const manager = new SkillManager({
+          loader: {
+            discovery: {
+              workspacePath: cwd,
+              sources: { user: false, global: false, builtin: false },
+            },
+          },
+        });
+        await manager.initialize();
+        setSkillManager(manager);
+        const dir = join(cwd, ".agents", "skills", "demo-skill");
+        await mkdir(dir, { recursive: true });
+        await writeFile(
+          join(dir, "SKILL.md"),
+          "---\nname: demo-skill\ndescription: Demo\ncompatibility: Node.js\n---\n## Getting started\nSee references/demo.md"
+        );
+        const ctx = createMockContext({ workingDir: cwd });
+        const catalog = await skillTool.execute({ refresh: true }, ctx);
+        expect(catalog).toMatchObject({ success: true, output: { output: "demo-skill: Demo" } });
+        const loaded = await skillTool.execute({ name: "demo-skill" }, ctx);
+        expect(loaded.success && loaded.output.output).toContain(
+          "## Getting started\nSee references/demo.md"
+        );
+        expect(loaded.success && loaded.output.output).toContain(await realpath(dir));
+        expect(loaded.success && loaded.output.output).toContain("Node.js");
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
       }
     });
 

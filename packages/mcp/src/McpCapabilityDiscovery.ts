@@ -135,8 +135,11 @@ export class McpCapabilityDiscovery {
 
   /** Keep live connections while moving tool execution to a replacement runtime. */
   rebindToolExecutor(executor?: ToolExecutor): void {
+    if (this.toolExecutor === executor) return;
+    const previous = this.toolExecutor;
     this.toolExecutor = executor;
     for (const tool of this.toolRegistry?.listMcpTools() ?? []) {
+      previous?.unregisterTool(tool.definition.name);
       executor?.registerTool(tool);
     }
   }
@@ -257,12 +260,20 @@ export class McpCapabilityDiscovery {
    * Register server tools with the ToolRegistry.
    * Called during capability discovery if toolRegistry is available.
    */
+  unregisterServerTools(serverKey: string): number {
+    for (const tool of this.toolRegistry?.listMcpTools(serverKey) ?? []) {
+      this.toolExecutor?.unregisterTool(tool.definition.name);
+    }
+    return this.toolRegistry?.unregisterMcpTools(serverKey) ?? 0;
+  }
+
   private registerServerTools(server: McpConnection["server"]): void {
     if (!this.toolRegistry || !server.tools || !server.uid) {
       return;
     }
 
     const serverKey = server.uid;
+    this.unregisterServerTools(serverKey);
     for (const tool of server.tools) {
       this.toolRegistry.registerMcpTool(
         serverKey,
@@ -485,8 +496,14 @@ export class McpCapabilityDiscovery {
       );
 
       // Store on server object
-      connection.server.tools = tools;
-
+      // A list response can arrive after a disconnect/reconnect.
+      if (
+        this.connectionProvider.getConnection(serverName) === connection &&
+        connection.server.statusInfo.status === "connected"
+      ) {
+        connection.server.tools = tools;
+        this.registerServerTools(connection.server);
+      }
       return tools;
     } catch (error) {
       throw new McpToolError(

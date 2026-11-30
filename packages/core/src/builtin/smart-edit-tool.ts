@@ -163,6 +163,7 @@ export const smartEditTool = defineTool({
 
       // Write the modified content
       await writeFile(resolvedPath, result.output, { encoding: "utf-8" });
+      ctx.onFileWritten?.(resolvedPath, content, result.output);
 
       // Generate diff metadata
       const relativePath = relative(ctx.workingDir, resolvedPath);

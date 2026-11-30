@@ -3,7 +3,7 @@
  */
 
 export { DangerousCommandDetector, isCommandDangerous } from "./detector.js";
-export { detectSandboxBackend, SandboxExecutor } from "./executor.js";
+export { detectSandboxBackend, SANDBOX_UNAVAILABLE, SandboxExecutor } from "./executor.js";
 export { sanitizeEnvironment } from "./hardening.js";
 export { ExecPolicyEngine, securityCheck } from "./policy.js";
 export { killProcessTree } from "./process-tree.js";

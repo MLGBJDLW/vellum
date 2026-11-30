@@ -283,21 +283,16 @@ export class SkillDiscovery {
     locations: SkillLocation[];
     validationErrors: SkillDiscoveryResult["validationErrors"];
   }> {
-    const basePath = this.getSourcePath(source);
-
-    if (!basePath) {
-      this.logger?.debug(`Skipping ${source} source: no path configured`);
-      return { locations: [], validationErrors: [] };
+    const locations: SkillLocation[] = [];
+    const validationErrors: SkillDiscoveryResult["validationErrors"] = [];
+    for (const basePath of this.getSourcePaths(source)) {
+      if (await this.directoryExists(basePath)) {
+        const result = await this.scanDirectory(basePath, source);
+        locations.push(...result.locations);
+        validationErrors.push(...result.validationErrors);
+      }
     }
-
-    // Check if directory exists
-    const exists = await this.directoryExists(basePath);
-    if (!exists) {
-      this.logger?.debug(`Skills directory does not exist: ${basePath}`);
-      return { locations: [], validationErrors: [] };
-    }
-
-    return this.scanDirectory(basePath, source);
+    return { locations, validationErrors };
   }
 
   /**
@@ -373,48 +368,16 @@ export class SkillDiscovery {
     mode: string
   ): Array<{ dir: string; source: SkillSource; isMode: boolean }> {
     const dirs: Array<{ dir: string; source: SkillSource; isMode: boolean }> = [];
-    const home = os.homedir();
-
-    // Workspace directories (highest priority)
-    if (this.workspacePath) {
-      dirs.push({
-        dir: path.join(this.workspacePath, ".vellum", `skills-${mode}`),
-        source: "workspace",
-        isMode: true,
-      });
-      dirs.push({
-        dir: path.join(this.workspacePath, ".vellum", "skills"),
-        source: "workspace",
-        isMode: false,
-      });
+    for (const source of ["workspace", "user", "global", "builtin"] as const) {
+      if (this.sources?.[source] === false) continue;
+      const paths = this.getSourcePaths(source);
+      for (const [index, dir] of paths.entries()) {
+        if (source !== "builtin" && index === 0) {
+          dirs.push({ dir: path.join(path.dirname(dir), `skills-${mode}`), source, isMode: true });
+        }
+        dirs.push({ dir, source, isMode: false });
+      }
     }
-
-    // User directories
-    dirs.push({
-      dir: path.join(home, ".vellum", `skills-${mode}`),
-      source: "user",
-      isMode: true,
-    });
-    dirs.push({
-      dir: path.join(home, ".vellum", "skills"),
-      source: "user",
-      isMode: false,
-    });
-
-    // Global directories (Claude compatibility)
-    if (this.workspacePath) {
-      dirs.push({
-        dir: path.join(this.workspacePath, ".github", `skills-${mode}`),
-        source: "global",
-        isMode: true,
-      });
-      dirs.push({
-        dir: path.join(this.workspacePath, ".github", "skills"),
-        source: "global",
-        isMode: false,
-      });
-    }
-
     return dirs;
   }
 
@@ -476,29 +439,42 @@ export class SkillDiscovery {
   /**
    * Get the base path for a skill source.
    */
-  private getSourcePath(source: SkillSource): string | null {
+  private getSourcePaths(source: SkillSource): string[] {
     // Check for custom path override
     const customPath = this.customPaths[source];
     if (customPath) {
-      return customPath;
+      return [customPath];
     }
 
     switch (source) {
       case "workspace":
-        return this.workspacePath ? path.join(this.workspacePath, ".vellum", "skills") : null;
+        return this.workspacePath
+          ? [
+              path.join(this.workspacePath, ".vellum", "skills"),
+              path.join(this.workspacePath, ".agents", "skills"),
+            ]
+          : [];
 
       case "user":
-        return path.join(os.homedir(), ".vellum", "skills");
+        return [
+          path.join(os.homedir(), ".vellum", "skills"),
+          path.join(os.homedir(), ".agents", "skills"),
+          path.join(
+            process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"),
+            "agents",
+            "skills"
+          ),
+        ];
 
       case "global":
-        return this.workspacePath ? path.join(this.workspacePath, ".github", "skills") : null;
+        return this.workspacePath ? [path.join(this.workspacePath, ".github", "skills")] : [];
 
       case "builtin":
         // Return path to builtin skills directory (relative to this module)
-        return this.builtinPath;
+        return [this.builtinPath];
 
       default:
-        return null;
+        return [];
     }
   }
 

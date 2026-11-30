@@ -4,7 +4,9 @@ import { act, useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getSidebarWidth, Layout } from "../components/Layout.js";
 import { MemoryPanel } from "../components/MemoryPanel.js";
-import { SidebarHeader } from "../components/Sidebar/SidebarHeader.js";
+import { SidebarFrame } from "../components/Sidebar/SidebarFrame.js";
+import { SIDEBAR_PANELS, SidebarHeader } from "../components/Sidebar/SidebarHeader.js";
+import { ContextProgress } from "../components/StatusBar/ContextProgress.js";
 import {
   AnimationProvider,
   useAnimation,
@@ -18,6 +20,30 @@ afterEach(async () => {
 });
 
 describe("sidebar and motion layout", () => {
+  it("reserves the context meter on every tab even when its body overflows", async () => {
+    for (const width of [26, 40]) {
+      for (const panel of SIDEBAR_PANELS) {
+        const screen = render(
+          <ThemeProvider>
+            <Box height={12} width={width} overflow="hidden">
+              <SidebarFrame
+                header={<SidebarHeader panel={panel} isFocused={false} />}
+                status={<ContextProgress current={500} max={1000} stacked />}
+              >
+                <Box height={80} flexShrink={0}>
+                  <Text>{panel}</Text>
+                </Box>
+              </SidebarFrame>
+            </Box>
+          </ThemeProvider>
+        );
+        expect(screen.lastFrame()).toContain("50%");
+        expect(screen.lastFrame()).toContain("500/1.0K tokens");
+        await act(async () => screen.unmount());
+      }
+    }
+  });
+
   it("keeps chat mounted while a compact sidebar is focused", async () => {
     const mounted = vi.fn();
     function Draft() {

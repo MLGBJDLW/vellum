@@ -78,7 +78,7 @@ export function parseCodexPatch(patch: string): PatchBlock[] {
 
   // Match pattern: <<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE
   // Using a state machine approach for robustness
-  const lines = patch.split("\n");
+  const lines = patch.split(/\r?\n/);
 
   let state: "outside" | "search" | "replace" = "outside";
   let searchLines: string[] = [];
@@ -88,6 +88,7 @@ export function parseCodexPatch(patch: string): PatchBlock[] {
     const trimmed = line.trim();
 
     if (trimmed === "<<<<<<< SEARCH" || trimmed.startsWith("<<<<<<< SEARCH")) {
+      if (state !== "outside") return [];
       state = "search";
       searchLines = [];
       replaceLines = [];
@@ -110,7 +111,7 @@ export function parseCodexPatch(patch: string): PatchBlock[] {
     }
   }
 
-  return blocks;
+  return state === "outside" ? blocks : [];
 }
 
 /**
@@ -217,7 +218,7 @@ export const applyPatchTool = defineTool({
     try {
       // Read the current file content
       let content: string;
-      let oldContent = "";
+      let oldContent: string | undefined;
       try {
         content = await readFile(resolvedPath, { encoding: "utf-8" });
         oldContent = content;
@@ -231,59 +232,43 @@ export const applyPatchTool = defineTool({
         }
       }
 
-      const failures: Array<{ index: number; error: string }> = [];
-      let appliedCount = 0;
-
-      // Apply each block in order
-      for (let i = 0; i < blocks.length; i++) {
-        const block = blocks[i];
-        if (!block) continue;
-        const result = applyPatchBlock(content, block);
-        if (result.success) {
-          content = result.content;
-          appliedCount++;
-        } else {
-          failures.push({ index: i, error: result.error });
-        }
+      const newline = content.includes("\r\n") ? "\r\n" : "\n";
+      for (const [index, block] of blocks.entries()) {
+        const result = applyPatchBlock(content, {
+          search: block.search.replaceAll("\n", newline),
+          replace: block.replace.replaceAll("\n", newline),
+        });
+        if (!result.success) return fail(`Block ${index + 1}: ${result.error}`);
+        content = result.content;
       }
 
-      // Only write if at least one patch was applied
-      let diffMeta: DiffMetadata | undefined;
-      if (appliedCount > 0) {
-        // Create parent directories if needed
-        const parentDir = dirname(resolvedPath);
-        await mkdir(parentDir, { recursive: true });
+      if (ctx.abortSignal.aborted) return fail("Operation was cancelled");
+      await mkdir(dirname(resolvedPath), { recursive: true });
+      await writeFile(resolvedPath, content, { encoding: "utf-8" });
+      ctx.onFileWritten?.(resolvedPath, oldContent, content);
 
-        // Write the patched content
-        await writeFile(resolvedPath, content, { encoding: "utf-8" });
-
-        // Generate diff metadata
-        const relativePath = relative(ctx.workingDir, resolvedPath);
-        const diff = createTwoFilesPatch(relativePath, relativePath, oldContent, content, "", "");
-
-        let additions = 0;
-        let deletions = 0;
-        for (const change of diffLines(oldContent, content)) {
-          if (change.added) additions += change.count ?? 0;
-          if (change.removed) deletions += change.count ?? 0;
-        }
-
-        diffMeta = { diff, additions, deletions };
-      }
-
-      // Return partial success if some patches failed
-      if (failures.length > 0 && appliedCount === 0) {
-        return fail(
-          `All patches failed to apply:\n${failures.map((f) => `  Block ${f.index + 1}: ${f.error}`).join("\n")}`
-        );
+      const relativePath = relative(ctx.workingDir, resolvedPath);
+      const diff = createTwoFilesPatch(
+        relativePath,
+        relativePath,
+        oldContent ?? "",
+        content,
+        "",
+        ""
+      );
+      let additions = 0;
+      let deletions = 0;
+      for (const change of diffLines(oldContent ?? "", content)) {
+        if (change.added) additions += change.count ?? 0;
+        if (change.removed) deletions += change.count ?? 0;
       }
 
       return ok({
         path: resolvedPath,
-        appliedCount,
+        appliedCount: blocks.length,
         totalCount: blocks.length,
-        failures,
-        diffMeta,
+        failures: [],
+        diffMeta: { diff, additions, deletions },
       });
     } catch (error) {
       if (error instanceof Error) {

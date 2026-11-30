@@ -209,6 +209,7 @@ export const searchAndReplaceTool = defineTool({
           await mkdir(parentDir, { recursive: true });
 
           await writeFile(resolvedPath, newContent, { encoding: "utf-8" });
+          ctx.onFileWritten?.(resolvedPath, content, newContent);
 
           // Generate diff metadata
           const relativePath = relative(ctx.workingDir, resolvedPath);

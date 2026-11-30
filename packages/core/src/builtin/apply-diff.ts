@@ -68,7 +68,7 @@ export interface ApplyDiffOutput {
  */
 export function parseUnifiedDiff(diff: string): DiffHunk[] {
   const hunks: DiffHunk[] = [];
-  const lines = diff.split("\n");
+  const lines = diff.split(/\r?\n/);
 
   // Regular expression to match hunk headers: @@ -1,3 +1,4 @@
   const hunkHeaderRegex = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/;
@@ -286,6 +286,7 @@ export const applyDiffTool = defineTool({
     try {
       // Read the current file content
       let content: string;
+      let created = false;
       try {
         content = await readFile(resolvedPath, { encoding: "utf-8" });
       } catch (error) {
@@ -293,12 +294,13 @@ export const applyDiffTool = defineTool({
         if (nodeError.code === "ENOENT") {
           // File doesn't exist - start with empty content for new files
           content = "";
+          created = true;
         } else {
           throw error;
         }
       }
 
-      let lines = content.split("\n");
+      let lines = content.split(/\r?\n/);
       let linesAdded = 0;
       let linesRemoved = 0;
 
@@ -334,7 +336,9 @@ export const applyDiffTool = defineTool({
       await mkdir(parentDir, { recursive: true });
 
       // Write the patched content
-      await writeFile(resolvedPath, lines.join("\n"), { encoding: "utf-8" });
+      const newContent = lines.join(content.includes("\r\n") ? "\r\n" : "\n");
+      await writeFile(resolvedPath, newContent, { encoding: "utf-8" });
+      ctx.onFileWritten?.(resolvedPath, created ? undefined : content, newContent);
 
       return ok({
         path: resolvedPath,

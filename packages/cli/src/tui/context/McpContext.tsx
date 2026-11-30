@@ -7,16 +7,12 @@
  * @module tui/context/McpContext
  */
 
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import type { ToolExecutor, ToolRegistry } from "@vellum/core";
 import {
   type CoreCredentialManager,
   createOAuthCredentialAdapter,
   getProcessManager,
-  McpHub,
-  type McpHubOptions,
+  type McpHub,
   type OAuthCredentialManager,
 } from "@vellum/mcp";
 import {
@@ -26,8 +22,10 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import { createCliMcpHub } from "../../mcp-runtime.js";
 
 // =============================================================================
 // T047: MCP Context Types
@@ -83,34 +81,6 @@ export interface McpProviderProps {
 }
 
 // =============================================================================
-// T047: Default Paths
-// =============================================================================
-
-/**
- * Get the default Vellum settings directory path.
- * On Windows: %USERPROFILE%\.vellum
- * On Unix: ~/.vellum
- */
-async function getDefaultSettingsPath(): Promise<string> {
-  const home = os.homedir();
-  const settingsDir = path.join(home, ".vellum");
-
-  // Ensure directory exists
-  await fs.mkdir(settingsDir, { recursive: true });
-
-  return settingsDir;
-}
-
-/**
- * Get the default MCP servers config path.
- * Returns ~/.vellum/mcp.json
- */
-async function getDefaultMcpServersPath(): Promise<string> {
-  const settingsDir = await getDefaultSettingsPath();
-  return path.join(settingsDir, "mcp.json");
-}
-
-// =============================================================================
 // T047: MCP Provider Component
 // =============================================================================
 
@@ -130,7 +100,7 @@ async function getDefaultMcpServersPath(): Promise<string> {
 export function McpProvider({
   children,
   autoInitialize = true,
-  clientVersion = "1.0.0",
+  clientVersion,
   projectConfigPath,
   credentialManager,
   toolRegistry,
@@ -142,124 +112,82 @@ export function McpProvider({
   const [isInitializing, setIsInitializing] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
-  /**
-   * Initialize McpHub and register with ProcessManager
-   */
-  const initialize = useCallback(async () => {
-    if (isInitializing || hub) {
-      return;
-    }
+  const scope = useRef(0);
+  const controller = useRef<AbortController | undefined>(undefined);
+  const active = useRef<McpHub | undefined>(undefined);
+  const pending = useRef(Promise.resolve());
+  const cwd = process.cwd();
 
-    setIsInitializing(true);
-    setError(null);
-
-    try {
-      // Adapt credential manager if needed
-      // If it looks like a CoreCredentialManager (Result-based API), wrap it
-      let oauthCredentialManager: OAuthCredentialManager | undefined;
-      if (credentialManager) {
-        // Check if it's already an OAuthCredentialManager (has void-returning methods)
-        // vs a CoreCredentialManager (has Result-returning methods)
-        // We duck-type check by looking at resolve return type
-        const testResolve = credentialManager.resolve("test");
-        if (testResolve instanceof Promise) {
-          const result = await testResolve;
-          // If result has 'ok' property, it's a CoreCredentialManager
-          if (result && typeof result === "object" && "ok" in result) {
-            oauthCredentialManager = createOAuthCredentialAdapter(
-              credentialManager as CoreCredentialManager
-            );
-          } else {
-            // It's already an OAuthCredentialManager
-            oauthCredentialManager = credentialManager as OAuthCredentialManager;
-          }
-        }
-      }
-
-      // Create McpHub options
-      const options: McpHubOptions = {
-        getMcpServersPath: getDefaultMcpServersPath,
-        getSettingsDirectoryPath: getDefaultSettingsPath,
-        clientVersion,
-        projectConfigPath: projectConfigPath ? () => Promise.resolve(projectConfigPath) : undefined,
-        credentialManager: oauthCredentialManager,
-        toolRegistry,
-        toolExecutor,
-      };
-
-      // Create and initialize McpHub
-      const newHub = new McpHub(options);
-      await newHub.initialize();
-
-      // Register with ProcessManager for graceful shutdown
-      const processManager = getProcessManager();
-      processManager.onCleanup(async () => {
-        await newHub.dispose();
-      });
-
-      setHub(newHub);
-      setIsInitialized(true);
-    } catch (err) {
-      const initError = err instanceof Error ? err : new Error(String(err));
-      setError(initError);
-      console.error("[MCP] Initialization failed:", initError.message);
-    } finally {
-      setIsInitializing(false);
-    }
-  }, [
-    clientVersion,
-    projectConfigPath,
-    hub,
-    isInitializing,
-    credentialManager,
-    toolRegistry,
-    toolExecutor,
-  ]);
-
-  /**
-   * Reinitialize MCP (dispose and recreate)
-   */
-  const reinitialize = useCallback(async () => {
-    // Dispose existing hub
-    if (hub) {
-      try {
-        await hub.dispose();
-      } catch (err) {
-        console.warn("[MCP] Error disposing hub during reinitialize:", err);
-      }
+  // Drain the old hub before publishing another registry for the next workspace.
+  const replace = useCallback(
+    (initialize: boolean) => {
+      controller.current?.abort();
+      const current = new AbortController();
+      controller.current = current;
+      const generation = ++scope.current;
       setHub(null);
       setIsInitialized(false);
-    }
-
-    // Re-initialize
-    await initialize();
-  }, [hub, initialize]);
-
-  // Auto-initialize on mount
-  useEffect(() => {
-    hub?.rebindToolExecutor(toolExecutor);
-  }, [hub, toolExecutor]);
-
-  // Auto-initialize on mount
-  useEffect(() => {
-    if (disableMcp) {
-      return;
-    }
-    if (autoInitialize && !hub && !isInitializing) {
-      initialize();
-    }
-  }, [autoInitialize, hub, isInitializing, initialize, disableMcp]);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (hub) {
-        hub.dispose().catch((err) => {
-          console.warn("[MCP] Error disposing hub on unmount:", err);
+      setIsInitializing(initialize);
+      setError(null);
+      const task = pending.current
+        .then(async () => {
+          const old = active.current;
+          active.current = undefined;
+          await old?.dispose();
+          if (!initialize || scope.current !== generation) return;
+          let oauth: OAuthCredentialManager | undefined;
+          if (credentialManager) {
+            const result = await credentialManager.resolve("test");
+            oauth =
+              result && typeof result === "object" && "ok" in result
+                ? createOAuthCredentialAdapter(credentialManager as CoreCredentialManager)
+                : (credentialManager as OAuthCredentialManager);
+          }
+          if (scope.current !== generation) return;
+          const next = createCliMcpHub(
+            cwd,
+            { credentialManager: oauth, toolRegistry, toolExecutor, signal: current.signal },
+            projectConfigPath,
+            clientVersion
+          );
+          active.current = next;
+          try {
+            await next.initialize();
+          } catch (err) {
+            active.current = undefined;
+            await next.dispose();
+            throw err;
+          }
+          if (scope.current === generation) {
+            setHub(next);
+            setIsInitialized(true);
+          }
+        })
+        .catch((err: unknown) => {
+          if (scope.current === generation) {
+            const failure = err instanceof Error ? err : new Error(String(err));
+            setError(failure);
+            console.error("[MCP] Initialization failed:", failure.message);
+          }
+        })
+        .finally(() => {
+          if (scope.current === generation) setIsInitializing(false);
         });
-      }
+      pending.current = task;
+      return task;
+    },
+    [cwd, credentialManager, toolRegistry, toolExecutor, projectConfigPath, clientVersion]
+  );
+
+  const reinitialize = useCallback(() => replace(!disableMcp), [replace, disableMcp]);
+  useEffect(() => {
+    if (!disableMcp && autoInitialize) void replace(true);
+    const unsubscribe = getProcessManager().onCleanup(() => replace(false));
+    return () => {
+      unsubscribe?.();
+      void replace(false);
     };
-  }, [hub]);
+  }, [replace, autoInitialize, disableMcp]);
 
   // Create context value
   const contextValue = useMemo<McpContextState>(

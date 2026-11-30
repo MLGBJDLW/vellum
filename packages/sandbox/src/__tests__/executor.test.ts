@@ -12,12 +12,18 @@ import { detectSandboxBackend, SandboxExecutor } from "../executor.js";
 import { configFromTrustPreset } from "../profiles/index.js";
 
 describe("SandboxExecutor", () => {
+  it("rejects isolation requests before starting a subprocess", () => {
+    const requested = configFromTrustPreset("default", process.cwd());
+    expect(() => new SandboxExecutor(requested)).toThrow(/isolation is unavailable/);
+    expect(() => new SandboxExecutor(requested, "platform")).toThrow(/isolation is unavailable/);
+    expect(() => new SandboxExecutor(requested, "container")).toThrow(/isolation is unavailable/);
+  });
   const workingDir = process.cwd();
   const config = configFromTrustPreset("default", workingDir);
 
   describe("execute", () => {
     it("executes simple command and captures stdout", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const result = await executor.execute("node", ["-e", "console.log('hello')"]);
 
       expect(result.exitCode).toBe(0);
@@ -27,7 +33,7 @@ describe("SandboxExecutor", () => {
     });
 
     it("captures stderr", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const result = await executor.execute("node", ["-e", "console.error('error message')"]);
 
       expect(result.exitCode).toBe(0);
@@ -35,14 +41,14 @@ describe("SandboxExecutor", () => {
     });
 
     it("returns exit code for failing command", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const result = await executor.execute("node", ["-e", "process.exit(1)"]);
 
       expect(result.exitCode).toBe(1);
     });
 
     it("executes command with arguments", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       // When using node -e, the script is argv[1], so additional args start at argv[2]
       // But the actual behavior depends on node version. Use -- to separate args.
       const result = await executor.execute("node", [
@@ -57,14 +63,14 @@ describe("SandboxExecutor", () => {
     });
 
     it("measures duration", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const result = await executor.execute("node", ["-e", "/* quick command */"]);
 
       expect(result.durationMs).toBeGreaterThanOrEqual(0);
     });
 
     it("handles command not found", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const result = await executor.execute("nonexistent-command-12345");
 
       expect(result.exitCode).toBeNull();
@@ -74,7 +80,7 @@ describe("SandboxExecutor", () => {
 
   describe("timeout handling", () => {
     it("terminates command on timeout", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const result = await executor.execute("node", ["-e", "setTimeout(() => {}, 10000)"], {
         timeoutMs: 100,
       });
@@ -84,7 +90,7 @@ describe("SandboxExecutor", () => {
     }, 5000);
 
     it("completes before timeout if fast enough", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const result = await executor.execute("node", ["-e", "console.log('quick')"], {
         timeoutMs: 5000,
       });
@@ -99,7 +105,7 @@ describe("SandboxExecutor", () => {
       const directory = await mkdtemp(join(tmpdir(), "vellum-process-tree-"));
       const marker = join(directory, "child.pid");
       const controller = new AbortController();
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const script = `
         const child = require('node:child_process').spawn(process.execPath,
           ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
@@ -145,7 +151,7 @@ describe("SandboxExecutor", () => {
     });
 
     it("aborts immediately if signal already aborted", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const controller = new AbortController();
       controller.abort();
 
@@ -159,7 +165,7 @@ describe("SandboxExecutor", () => {
     });
 
     it("aborts running command when signal fires", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const controller = new AbortController();
 
       const resultPromise = executor.execute("node", ["-e", "setTimeout(() => {}, 10000)"], {
@@ -178,7 +184,7 @@ describe("SandboxExecutor", () => {
 
   describe("input handling", () => {
     it.each([undefined, ""])("closes stdin when input is %s", async (input) => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const result = await executor.execute(
         process.execPath,
         ["-e", "process.stdin.resume(); process.stdin.on('end', () => console.log('eof'))"],
@@ -191,7 +197,7 @@ describe("SandboxExecutor", () => {
     });
 
     it("writes input to stdin", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const result = await executor.execute(
         "node",
         [
@@ -212,7 +218,7 @@ describe("SandboxExecutor", () => {
         ...config,
         resources: { ...config.resources, maxOutputBytes: 100 },
       };
-      const executor = new SandboxExecutor(smallConfig);
+      const executor = new SandboxExecutor(smallConfig, "subprocess");
 
       const result = await executor.execute("node", ["-e", "console.log('x'.repeat(1000))"]);
 
@@ -220,7 +226,7 @@ describe("SandboxExecutor", () => {
     });
 
     it("uses option maxOutputBytes over config", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
 
       const result = await executor.execute("node", ["-e", "console.log('x'.repeat(1000))"], {
         maxOutputBytes: 50,
@@ -236,7 +242,7 @@ describe("SandboxExecutor", () => {
         ...config,
         environment: { TEST_VAR: "config_value" },
       };
-      const executor = new SandboxExecutor(envConfig);
+      const executor = new SandboxExecutor(envConfig, "subprocess");
 
       const result = await executor.execute("node", ["-e", "console.log(process.env.TEST_VAR)"]);
 
@@ -248,7 +254,7 @@ describe("SandboxExecutor", () => {
         ...config,
         environment: { TEST_VAR: "config_value" },
       };
-      const executor = new SandboxExecutor(envConfig);
+      const executor = new SandboxExecutor(envConfig, "subprocess");
 
       const result = await executor.execute("node", ["-e", "console.log(process.env.TEST_VAR)"], {
         env: { TEST_VAR: "option_value" },
@@ -258,7 +264,7 @@ describe("SandboxExecutor", () => {
     });
 
     it("sanitizes dangerous environment variables", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
 
       const result = await executor.execute(
         "node",
@@ -272,7 +278,7 @@ describe("SandboxExecutor", () => {
 
   describe("working directory", () => {
     it("uses config workingDir by default", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
 
       const result = await executor.execute("node", ["-e", "console.log(process.cwd())"]);
 
@@ -280,7 +286,7 @@ describe("SandboxExecutor", () => {
     });
 
     it("uses option cwd when provided", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
       const customCwd = process.cwd();
 
       const result = await executor.execute("node", ["-e", "console.log(process.cwd())"], {
@@ -293,7 +299,7 @@ describe("SandboxExecutor", () => {
 
   describe("cleanup", () => {
     it("cleanup is a no-op for subprocess backend", async () => {
-      const executor = new SandboxExecutor(config);
+      const executor = new SandboxExecutor(config, "subprocess");
 
       await expect(executor.cleanup()).resolves.toBeUndefined();
     });

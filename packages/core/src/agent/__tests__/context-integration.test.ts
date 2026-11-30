@@ -415,3 +415,55 @@ describe("createContextIntegrationFromLoopConfig", () => {
     expect(integration.enabled).toBe(true);
   });
 });
+
+it("summarizes before eviction and keeps a replayable transcript across a saved-session round trip", async () => {
+  const summarize = vi.fn(async () => "The build succeeded. The remaining task is review.");
+  const integration = createContextIntegration({
+    model: "fixture",
+    compressionClient: { summarize },
+    configOverrides: {
+      contextWindow: 32_000,
+      recentCount: 2,
+      thresholds: { warning: 0.08, critical: 0.1, overflow: 0.99 },
+    },
+  });
+  const originals = Array.from({ length: 14 }, (_, i) =>
+    createSessionMessage({
+      id: `history-${i}`,
+      role: i % 2 ? "assistant" : "user",
+      parts: [
+        { type: "text", text: `Message ${i} with enough words for compaction. `.repeat(130) },
+      ],
+    })
+  );
+  const result = await integration.beforeApiCall(originals);
+  expect(summarize).toHaveBeenCalledOnce();
+  expect(result.actions.some((action) => action.startsWith("compress:"))).toBe(true);
+  const history = result.history ?? [];
+  expect(history.filter((msg) => msg.id.startsWith("history-")).map((msg) => msg.id)).toEqual(
+    originals.map((msg) => msg.id)
+  );
+  const restored = JSON.parse(JSON.stringify(history)) as SessionMessage[];
+  expect(integration.getApiMessages(restored).map((msg) => msg.id)).toEqual(
+    result.messages.map((msg) => msg.id)
+  );
+  expect(result.messages.at(-1)?.id).toBe("history-13");
+});
+
+it("reports overflow when the latest user instruction cannot fit", async () => {
+  const integration = createContextIntegration({
+    model: "fixture",
+    configOverrides: { contextWindow: 16_000 },
+  });
+  const result = await integration.beforeApiCall([
+    createSessionMessage(),
+    createSessionMessage({ id: "assistant", role: "assistant" }),
+    createSessionMessage({
+      id: "latest",
+      parts: [{ type: "text", text: "a long input ".repeat(50_000) }],
+    }),
+  ]);
+  expect(result.state).toBe("overflow");
+  expect(result.messages.at(-1)?.id).toBe("latest");
+  expect(result.actions.join(",")).not.toContain("recovery:rollback");
+});

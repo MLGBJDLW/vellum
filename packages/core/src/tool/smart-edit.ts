@@ -125,7 +125,16 @@ function exactMatchStrategy(
     return null;
   }
 
-  // Replace the first occurrence
+  if (search && original.indexOf(search, position + 1) !== -1) {
+    return {
+      success: false,
+      output: original,
+      strategy: "exact",
+      confidence: 0,
+      error: "Multiple exact matches. Include more surrounding context.",
+    };
+  }
+
   const output = original.slice(0, position) + replace + original.slice(position + search.length);
 
   return {
@@ -626,7 +635,7 @@ export function createSmartEditEngine(options?: SmartEditOptions): SmartEditEngi
         // Strategy succeeded and meets confidence threshold
         if (result !== null) {
           // LLM fallback always returns (as failure indicator)
-          if (strategyName === "llm") {
+          if (!result.success || strategyName === "llm") {
             return result;
           }
 

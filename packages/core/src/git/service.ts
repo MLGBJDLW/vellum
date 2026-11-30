@@ -7,13 +7,18 @@
  * @module git/service
  */
 
+import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { VellumError } from "../errors/types.js";
+import { VellumError } from "../errors/types.js";
 import type { Logger } from "../logger/logger.js";
 import type { Result } from "../types/result.js";
 import { Err, Ok } from "../types/result.js";
-import { gitSnapshotDisabledError } from "./errors.js";
+import {
+  gitOperationFailedError,
+  gitProtectedPathError,
+  gitSnapshotDisabledError,
+} from "./errors.js";
 import type { GitSnapshotLock } from "./lock.js";
 import type { DiffNameEntry, GitOperations } from "./operations.js";
 import type {
@@ -215,7 +220,11 @@ export class GitSnapshotService implements IGitSnapshotService {
       this.logger?.info("Git snapshot created", { hash });
       return Ok(hash);
     } finally {
-      this.lock.release();
+      try {
+        await this.operations.clearIndex();
+      } finally {
+        this.lock.release();
+      }
     }
   }
 
@@ -360,8 +369,9 @@ export class GitSnapshotService implements IGitSnapshotService {
 
     this.logger?.debug("Getting full diff", { from, to });
 
-    // Get list of changed files
-    const diffNamesResult = await this.operations.diffNames(from);
+    const target = to === undefined ? await this.operations.captureWorkingTree(from) : Ok(to);
+    if (!target.ok) return Err(target.error);
+    const diffNamesResult = await this.operations.diffNames(from, target.value);
     if (!diffNamesResult.ok) {
       return Err(diffNamesResult.error);
     }
@@ -389,21 +399,10 @@ export class GitSnapshotService implements IGitSnapshotService {
 
       // Get after content
       if (changeType !== "deleted") {
-        if (to) {
-          // Get content from the 'to' snapshot
-          const afterResult = await this.operations.showFile(to, entry.path);
-          if (afterResult.ok) {
-            fileDiff.afterContent = afterResult.value;
-          }
-        } else {
-          // Get content from working directory
-          const filePath = path.join(this.workDir, entry.path);
-          try {
-            const content = await fs.readFile(filePath, "utf-8");
-            fileDiff.afterContent = content;
-          } catch {
-            // File might not exist or be unreadable, skip afterContent
-          }
+        // A Git symlink blob contains the link text. Read it without following host paths.
+        const afterResult = await this.operations.showFile(target.value, entry.path);
+        if (afterResult.ok) {
+          fileDiff.afterContent = afterResult.value;
         }
       }
 
@@ -477,7 +476,11 @@ export class GitSnapshotService implements IGitSnapshotService {
       this.logger?.info("Snapshot restored", { hash });
       return Ok(undefined);
     } finally {
-      this.lock.release();
+      try {
+        await this.operations.clearIndex();
+      } finally {
+        this.lock.release();
+      }
     }
   }
 
@@ -524,9 +527,61 @@ export class GitSnapshotService implements IGitSnapshotService {
         fileCount: patches.files.length,
       });
 
+      // Patch paths can come from external callers. A symlink is a valid leaf
+      // (unlink removes the link itself), but never traverse one as a directory.
+      const validateFile = async (name: string) => {
+        const windows = process.platform === "win32";
+        const parts = name.split(windows ? /[\\/]/u : "/");
+        if (
+          path.isAbsolute(name) ||
+          name.includes("\0") ||
+          parts.some(
+            (part) =>
+              !part ||
+              part === "." ||
+              part === ".." ||
+              part.toLowerCase() === ".git" ||
+              (windows && (part.includes(":") || /[ .]$/u.test(part) || /^git~\d+$/iu.test(part)))
+          )
+        )
+          throw gitProtectedPathError(name);
+
+        let current = this.workDir;
+        for (const [index, part] of parts.entries()) {
+          current = path.join(current, part);
+          let stat: Stats;
+          try {
+            stat = await fs.lstat(current);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
+            throw error;
+          }
+          const leaf = index === parts.length - 1;
+          if (leaf ? stat.isDirectory() : !stat.isDirectory() || stat.isSymbolicLink())
+            throw gitProtectedPathError(name);
+        }
+      };
+
+      // Snapshot the input before validation so a caller cannot swap a validated path.
+      const files = patches.files.map(({ type, path, oldPath }) => ({ type, path, oldPath }));
+      for (const file of files) {
+        await validateFile(file.path);
+        if (file.oldPath !== undefined) await validateFile(file.oldPath);
+      }
+      try {
+        await this.operations.assertWorkspaceParents(
+          patches.files.flatMap((file) => (file.oldPath ? [file.oldPath, file.path] : [file.path]))
+        );
+      } catch (error) {
+        return Err(gitOperationFailedError("validate revert paths", error as Error));
+      }
       const revertedFiles: string[] = [];
 
-      for (const file of patches.files) {
+      for (const file of files) {
+        // A preceding checkout can replace an ancestor. Check again immediately
+        // before the filesystem operation, under the same snapshot lock.
+        const target = file.type === "renamed" && file.oldPath ? file.oldPath : file.path;
+        await validateFile(target);
         const filePath = path.join(this.workDir, file.path);
 
         switch (file.type) {
@@ -550,10 +605,7 @@ export class GitSnapshotService implements IGitSnapshotService {
           case "deleted":
           case "renamed": {
             // File was modified/deleted/renamed, restore from snapshot
-            const pathToRestore =
-              file.type === "renamed" && file.oldPath ? file.oldPath : file.path;
-
-            const checkoutResult = await this.operations.checkoutFile(hash, pathToRestore);
+            const checkoutResult = await this.operations.checkoutFile(hash, target);
             if (checkoutResult.ok) {
               revertedFiles.push(file.path);
               this.logger?.debug("Restored file from snapshot", {
@@ -585,8 +637,18 @@ export class GitSnapshotService implements IGitSnapshotService {
       });
 
       return Ok(undefined);
+    } catch (error) {
+      return Err(
+        error instanceof VellumError
+          ? error
+          : gitOperationFailedError("revert snapshot patch", error as Error)
+      );
     } finally {
-      this.lock.release();
+      try {
+        await this.operations.clearIndex();
+      } finally {
+        this.lock.release();
+      }
     }
   }
 

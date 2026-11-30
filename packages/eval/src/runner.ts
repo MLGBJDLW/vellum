@@ -4,6 +4,8 @@
  */
 
 import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { TokenUsage } from "@vellum/shared";
 import { type LLMJudgeProvider, ResultChecker } from "./checker.js";
 import { EvalHarness } from "./harness.js";
@@ -25,6 +27,8 @@ import type {
 export interface EvalRunnerOptions {
   /** Directory containing task definitions */
   tasksDir?: string;
+  regressionThreshold?: number;
+  allowTestCommands?: boolean;
   /** LLM provider for judge evaluation */
   judgeProvider?: LLMJudgeProvider;
   /** Agent executor function - must be provided to actually run agents */
@@ -52,6 +56,8 @@ export interface AgentExecutor {
 }
 
 export interface AgentExecutionResult {
+  /** Text produced by the agent during this run. */
+  stdout?: string;
   /** Whether agent completed successfully (no errors) */
   success: boolean;
   /** Number of conversation turns */
@@ -80,9 +86,17 @@ export class EvalRunner extends EventEmitter {
 
   constructor(options: EvalRunnerOptions = {}) {
     super();
-    this.loader = new TaskLoader({ tasksDir: options.tasksDir ?? "./tasks" });
-    this.reporter = new Reporter();
-    this.checker = new ResultChecker({ judgeProvider: options.judgeProvider });
+    const bundled = new URL("./eval-tasks/", import.meta.url);
+    this.loader = new TaskLoader({
+      tasksDir:
+        options.tasksDir ??
+        fileURLToPath(existsSync(bundled) ? bundled : new URL("../tasks/", import.meta.url)),
+    });
+    this.reporter = new Reporter({ regressionThreshold: options.regressionThreshold });
+    this.checker = new ResultChecker({
+      judgeProvider: options.judgeProvider,
+      allowTestCommands: options.allowTestCommands,
+    });
     this.agentExecutor = options.agentExecutor;
   }
 
@@ -111,6 +125,7 @@ export class EvalRunner extends EventEmitter {
    */
   async runSuite(filter: TaskFilter = {}, options: RunOptions = {}): Promise<PassRateReport> {
     const tasks = await this.loader.loadAll(filter);
+    if (!tasks.length) throw new Error("No evaluation tasks matched the selection.");
     const results: EvalResult[] = [];
     let completed = 0;
 
@@ -125,7 +140,7 @@ export class EvalRunner extends EventEmitter {
         this.emit("suiteProgress", completed, tasks.length, passRate);
       } catch (error) {
         this.emit("taskError", task.id, error as Error);
-        // Continue with other tasks
+        throw error;
       }
     }
 
@@ -163,6 +178,8 @@ export class EvalRunner extends EventEmitter {
   private async executeTask(task: EvalTask, options: RunOptions): Promise<EvalResult> {
     const runs: RunResult[] = [];
     const numRuns = options.runs ?? 3;
+    if (!Number.isSafeInteger(numRuns) || numRuns < 1)
+      throw new Error("Runs must be a positive integer.");
     const model = options.model ?? "claude-sonnet-4-6";
     const providerType = options.providerType ?? "anthropic";
 
@@ -212,25 +229,18 @@ export class EvalRunner extends EventEmitter {
       // Setup environment
       const env = await harness.setup(task);
 
-      // Execute agent (if executor provided)
-      if (this.agentExecutor) {
-        const execResult = await this.agentExecutor.execute(task.prompt, env, {
-          model: options.model,
-          providerType: options.providerType,
-          timeout: task.timeout ?? 60000,
-        });
-
-        tokenUsage = execResult.tokenUsage;
-        turns = execResult.turns;
-        toolCalls = execResult.toolCalls;
-        errors.push(...execResult.errors);
-      } else {
-        // No executor - this is a dry run or mock scenario
-        errors.push("No agent executor configured - dry run");
-      }
-
-      // Validate results
-      checkResult = await this.checker.validate(env, task.expected, task);
+      if (!this.agentExecutor) throw new Error("No agent executor configured.");
+      const result = await this.agentExecutor.execute(task.prompt, env, {
+        model: options.model,
+        providerType: options.providerType,
+        timeout: task.timeout ?? 60000,
+      });
+      tokenUsage = result.tokenUsage;
+      turns = result.turns;
+      toolCalls = result.toolCalls;
+      errors.push(...result.errors);
+      if (!result.success) throw new Error("Agent execution failed.");
+      checkResult = await this.checker.validate(env, task.expected, task, result.stdout ?? "");
       errors.push(...checkResult.errors);
     } catch (error) {
       errors.push(`Execution error: ${error}`);
@@ -304,14 +314,9 @@ export function createMockAgentExecutor(): AgentExecutor {
 
       return {
         success: true,
-        turns: 3,
-        toolCalls: 5,
-        tokenUsage: {
-          inputTokens: 1000,
-          outputTokens: 500,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-        },
+        turns: 0,
+        toolCalls: 0,
+        tokenUsage: emptyTokenUsage(),
         errors: [],
         durationMs: 100,
       };

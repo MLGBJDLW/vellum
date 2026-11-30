@@ -158,6 +158,8 @@ export interface WorkerExecutionConfig {
   checkpoint?: WorkerCheckpoint;
   onCheckpoint?: (checkpoint: WorkerCheckpoint) => Promise<void>;
   onProgress?: (progress: WorkerProgress) => void;
+  toolMode?: import("../../agent/code-mode.js").ToolMode;
+  commandAllowedTools?: string[];
   sessionBudget?: AgentSessionBudget;
   /** Maximum iterations for the agent loop */
   maxIterations?: number;
@@ -335,7 +337,11 @@ export async function executeWorkerTask(
         tokensUsed,
       });
     },
+    toolMode: config?.toolMode,
+    commandAllowedTools: config?.commandAllowedTools,
     sessionBudget: config?.sessionBudget,
+    // Workers obtain workspace evidence through their scoped tools and the parent checker.
+    enableEvidencePack: false,
     contextManagement: { enabled: true },
     terminationLimits: {
       maxSteps:

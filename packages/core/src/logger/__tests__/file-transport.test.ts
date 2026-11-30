@@ -233,6 +233,27 @@ describe("FileTransport", () => {
       transport.dispose();
     });
 
+    it("drains entries received during an active flush and redacts credentials", async () => {
+      let finish!: () => void;
+      vi.mocked(appendFile).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          })
+      );
+      const transport = new FileTransport({ path: "/tmp/test.log" });
+      transport.log(mockEntry);
+      const first = transport.flush();
+      transport.log({ ...mockEntry, data: { apiKey: "private-test-key" } });
+      const second = transport.flush();
+      finish();
+      await Promise.all([first, second]);
+      expect(appendFile).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(appendFile).mock.calls.at(-1)?.[1]).toContain("[REDACTED]");
+      expect(vi.mocked(appendFile).mock.calls.at(-1)?.[1]).not.toContain("private-test-key");
+      transport.dispose();
+    });
+
     it("does nothing when buffer is empty", async () => {
       const transport = new FileTransport({ path: "/tmp/test.log" });
 

@@ -12,11 +12,7 @@
     },
     {
       "path": "src/api.test.ts",
-      "content": "import { fetchData } from './api';\nimport { vi, test, expect, beforeEach, afterEach } from 'vitest';\n\nlet fetchMock: ReturnType<typeof vi.fn>;\n\nbeforeEach(() => {\n  fetchMock = vi.fn();\n  global.fetch = fetchMock as any;\n});\n\nafterEach(() => {\n  vi.restoreAllMocks();\n});\n\ntest('retries on 500 error', async () => {\n  fetchMock\n    .mockResolvedValueOnce({ ok: false, status: 500 })\n    .mockResolvedValueOnce({ ok: true, status: 200 });\n  \n  const result = await fetchData('http://test.com');\n  expect(result.status).toBe(200);\n  expect(fetchMock).toHaveBeenCalledTimes(2);\n});\n\ntest('throws after max retries', async () => {\n  fetchMock.mockResolvedValue({ ok: false, status: 500 });\n  \n  await expect(fetchData('http://test.com')).rejects.toThrow();\n  expect(fetchMock).toHaveBeenCalledTimes(4); // 1 initial + 3 retries\n});"
-    },
-    {
-      "path": "package.json",
-      "content": "{\n  \"name\": \"test-project\",\n  \"type\": \"module\",\n  \"devDependencies\": {\n    \"vitest\": \"^1.0.0\"\n  }\n}"
+      "content": "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { fetchData } from './api.ts';\n\ntest('retries server failures', async (t) => {\n  let calls = 0;\n  t.mock.method(globalThis, 'fetch', async () => new Response(null, {status: ++calls === 1 ? 500 : 200}));\n  assert.equal((await fetchData('https://example.invalid')).status, 200);\n  assert.equal(calls, 2);\n});\n\ntest('stops after three retries', async (t) => {\n  const mock = t.mock.method(globalThis, 'fetch', async () => new Response(null, {status:500}));\n  await assert.rejects(fetchData('https://example.invalid'));\n  assert.equal(mock.mock.callCount(), 4);\n});"
     }
   ],
   "expected": {
@@ -34,7 +30,7 @@
         "weight": 0.3
       }
     ],
-    "testCommand": "npx vitest run src/api.test.ts --reporter=dot"
+    "testCommand": "node --test src/api.test.ts"
   },
   "timeout": 120000,
   "tags": ["typescript", "http", "retry", "async"],

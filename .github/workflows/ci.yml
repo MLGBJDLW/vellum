@@ -18,36 +18,10 @@ env:
   NODE_OPTIONS: "--max-old-space-size=8192"
 
 jobs:
-  should-skip:
-    name: Check Skip Conditions
-    runs-on: ubuntu-latest
-    outputs:
-      skip-full-ci: ${{ steps.check.outputs.skip-full-ci }}
-      is-version-pr: ${{ steps.check.outputs.is-version-pr }}
-    steps:
-      - id: check
-        env:
-          COMMIT_MSG: ${{ github.event.head_commit.message }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          # Release titles must never bypass the full validation matrix.
-          echo "skip-full-ci=false" >> $GITHUB_OUTPUT
-
-          # Check if this is a Version PR
-          if [[ "$PR_TITLE" == "chore: release"* ]]; then
-            echo "is-version-pr=true" >> $GITHUB_OUTPUT
-            echo "::notice::Version PR detected - only the changeset reminder is skipped"
-          else
-            echo "is-version-pr=false" >> $GITHUB_OUTPUT
-          fi
-
   lint:
     name: Lint
-    needs: should-skip
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: needs.should-skip.outputs.skip-full-ci != 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -71,10 +45,8 @@ jobs:
 
   typecheck:
     name: Typecheck
-    needs: should-skip
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    if: needs.should-skip.outputs.skip-full-ci != 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -101,11 +73,9 @@ jobs:
 
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
-    needs: should-skip
     runs-on: ${{ matrix.os }}
     # 45 min timeout for 12k+ tests across matrix combinations
     timeout-minutes: 45
-    if: needs.should-skip.outputs.skip-full-ci != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -144,9 +114,9 @@ jobs:
   # Non-blocking check for changeset presence on PRs
   changeset-check:
     name: Changeset Check
-    needs: should-skip
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && needs.should-skip.outputs.is-version-pr != 'true'
+    if: >-
+      github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'chore: release')
     continue-on-error: true
     permissions:
       pull-requests: write

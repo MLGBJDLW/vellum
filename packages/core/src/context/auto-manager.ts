@@ -367,7 +367,8 @@ function resolveConfig(config: AutoContextManagerConfig): ResolvedConfig {
     protectedTools: config.protectedTools ?? DEFAULT_PROTECTED_TOOLS,
     maxCheckpoints: config.maxCheckpoints ?? DEFAULT_MAX_CHECKPOINTS,
     recentCount: config.recentCount ?? DEFAULT_RECENT_COUNT,
-    systemReserve: config.systemReserve ?? DEFAULT_SYSTEM_RESERVE,
+    systemReserve:
+      config.systemReserve ?? Math.min(DEFAULT_SYSTEM_RESERVE, Math.floor(contextWindow / 8)),
     compressionTargetRatio: config.compressionTargetRatio ?? DEFAULT_COMPRESSION_RATIO,
     autoCondensePercent: config.autoCondensePercent ?? null,
     onFallbackWarning: config.onFallbackWarning ?? null,
@@ -561,7 +562,7 @@ export class AutoContextManager {
       }
     }
 
-    // Critical state: create checkpoint, truncate, then compress
+    // Critical state: checkpoint and summarize before sliding the window
     if (state === "critical" || state === "overflow") {
       // Create checkpoint before destructive operations
       const ckpt = this.checkpointManager.create(currentMessages, {
@@ -571,22 +572,17 @@ export class AutoContextManager {
       checkpoint = ckpt.id;
       actions.push(`checkpoint:${ckpt.id}`);
 
-      // Truncate first
-      const truncateResult = await this.executeTruncate(currentMessages);
-      currentMessages = truncateResult.messages;
-      actions.push(...truncateResult.actions);
-      tokenCount = this.countTokens(currentMessages);
-      state = this.calculateState(tokenCount);
-
-      // If still critical and compression is enabled, compress
-      if (
-        (state === "critical" || state === "overflow") &&
-        this.compressor &&
-        this.config.useAutoCondense
-      ) {
-        const compressResult = await this.executeCompress(currentMessages);
-        currentMessages = compressResult.messages;
-        actions.push(...compressResult.actions);
+      if (this.compressor && this.config.useAutoCondense) {
+        const result = await this.executeCompress(currentMessages);
+        currentMessages = result.messages;
+        actions.push(...result.actions);
+        tokenCount = this.countTokens(currentMessages);
+        state = this.calculateState(tokenCount);
+      }
+      if (state === "critical" || state === "overflow") {
+        const result = await this.executeTruncate(currentMessages);
+        currentMessages = result.messages;
+        actions.push(...result.actions);
         tokenCount = this.countTokens(currentMessages);
         state = this.calculateState(tokenCount);
       }
@@ -657,7 +653,11 @@ export class AutoContextManager {
       const checkpointAge = Date.now() - latestCheckpoint.createdAt;
       const maxCheckpointAge = 10 * 60 * 1000; // 10 minutes
 
-      if (checkpointAge < maxCheckpointAge) {
+      if (
+        checkpointAge < maxCheckpointAge &&
+        this.calculateState(latestCheckpoint.tokenCount) !== "overflow" &&
+        latestCheckpoint.messages.at(-1)?.id === messages.at(-1)?.id
+      ) {
         return {
           type: "rollback",
           checkpointId: latestCheckpoint.id,
@@ -719,6 +719,24 @@ export class AutoContextManager {
     };
   }
 
+  private retainedIds(messages: ContextMessage[]): Set<string> {
+    const ids = new Set<string>();
+    const last = messages.at(-1);
+    if (last) ids.add(last.id);
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (
+        msg?.role === "user" &&
+        (typeof msg.content === "string" ||
+          msg.content.some((block) => block.type !== "tool_result"))
+      ) {
+        ids.add(msg.id);
+        break;
+      }
+    }
+    return ids;
+  }
+
   /**
    * Execute truncate action (critical state).
    * Removes low-priority messages to fit within budget.
@@ -741,6 +759,7 @@ export class AutoContextManager {
       targetTokens,
       recentCount: this.config.recentCount,
       preserveToolPairs: true,
+      protectedIds: this.retainedIds(messages),
       tokenizer: this.messageTokenizer.bind(this),
       // Pass truncation state manager for recoverable truncation (P0-2)
       stateManager: this.truncationStateManager ?? undefined,
@@ -767,7 +786,7 @@ export class AutoContextManager {
   }
 
   /**
-   * Execute compress action (critical state, after truncate).
+   * Summarize older messages before falling back to truncation.
    * Uses LLM to generate a summary of older messages.
    *
    * @param messages - Current messages
@@ -784,18 +803,23 @@ export class AutoContextManager {
 
     const tokensBefore = this.countTokens(messages);
 
-    // Determine compression range: skip system messages and recent messages
-    // Find first non-system message
+    // Choose a contiguous older range that keeps the latest user instruction,
+    // the tail and every system message verbatim, even in a long tool-only turn.
+    const retained = this.retainedIds(messages);
+    const olderEnd = Math.max(0, messages.length - this.config.recentCount);
     let startIndex = 0;
-    for (let i = 0; i < messages.length; i++) {
-      if (messages[i]?.role !== "system") {
-        startIndex = i;
-        break;
+    let endIndex = 0;
+    let rangeStart = 0;
+    for (let i = 0; i <= olderEnd; i++) {
+      const message = messages[i];
+      if (i !== olderEnd && message && message.role !== "system" && !retained.has(message.id))
+        continue;
+      if (i - rangeStart > endIndex - startIndex) {
+        startIndex = rangeStart;
+        endIndex = i;
       }
+      rangeStart = i + 1;
     }
-
-    // End index: leave recent messages uncompressed
-    const endIndex = Math.max(startIndex + 1, messages.length - this.config.recentCount);
 
     // Need at least 4 messages to compress
     if (endIndex - startIndex < 4) {
@@ -808,18 +832,16 @@ export class AutoContextManager {
         end: endIndex,
       });
 
-      // Build new message array:
-      // 1. System messages (before startIndex)
-      // 2. Summary message
-      // 3. Recent messages (from endIndex onwards)
-      const newMessages: ContextMessage[] = [
-        ...messages.slice(0, startIndex),
-        compressionResult.summary,
-        ...messages.slice(endIndex),
-      ];
-
-      const tokensAfter = this.countTokens(newMessages);
-      const tokensSaved = tokensBefore - tokensAfter;
+      // The compressor expands ranges to include matching tool receipts.
+      // Replace exactly the IDs it consumed, including any expanded boundary.
+      const compressed = new Set(compressionResult.compressedMessageIds);
+      if ([...retained].some((id) => compressed.has(id)))
+        return { messages, actions: [], tokensSaved: 0 };
+      const first = messages.findIndex((message) => compressed.has(message.id));
+      const newMessages = messages.filter((message) => !compressed.has(message.id));
+      newMessages.splice(first, 0, compressionResult.summary);
+      const tokensSaved = tokensBefore - this.countTokens(newMessages);
+      if (tokensSaved <= 0) return { messages, actions: [], tokensSaved: 0 };
 
       // T026/T027: Track compaction count and emit warning (REQ-011)
       this.compactionCount++;
@@ -893,6 +915,7 @@ export class AutoContextManager {
       targetTokens,
       recentCount: this.config.recentCount,
       preserveToolPairs: true,
+      protectedIds: this.retainedIds(messages),
       tokenizer: this.messageTokenizer.bind(this),
     });
 
@@ -964,7 +987,8 @@ export class AutoContextManager {
         const truncateResult = truncate(messages, {
           targetTokens,
           recentCount: this.config.recentCount,
-          preserveToolPairs: false, // Aggressive: can break pairs
+          preserveToolPairs: true,
+          protectedIds: this.retainedIds(messages),
           tokenizer: this.messageTokenizer.bind(this),
         });
 
@@ -978,17 +1002,20 @@ export class AutoContextManager {
       }
 
       case "emergency_clear": {
-        // Keep only system messages and most recent N messages
-        const systemMessages = messages.filter((m) => m.role === "system");
-        const nonSystemMessages = messages.filter((m) => m.role !== "system");
-        const recentMessages = nonSystemMessages.slice(-strategy.keepCount);
-
+        const tail = messages.slice(-strategy.keepCount);
+        const reduced = truncate(messages, {
+          targetTokens: Math.floor(this.budget.historyBudget * AGGRESSIVE_TRUNCATE_TARGET),
+          recentCount: strategy.keepCount,
+          protectedIds: new Set([
+            ...this.retainedIds(messages),
+            ...tail.map((message) => message.id),
+          ]),
+          preserveToolPairs: true,
+          tokenizer: this.messageTokenizer.bind(this),
+        });
         return {
-          messages: [...systemMessages, ...recentMessages],
-          actions: [
-            `recovery:emergency clear`,
-            `recovery:kept ${systemMessages.length} system + ${recentMessages.length} recent`,
-          ],
+          messages: reduced.messages,
+          actions: [`recovery:removed ${reduced.removedCount} older messages`],
         };
       }
     }

@@ -252,6 +252,7 @@ export type InstallPromptCallback = (
 export interface LspHubOptions {
   getGlobalConfigPath: () => Promise<string>;
   getProjectConfigPath?: () => Promise<string | undefined>;
+  canStartServer?: () => boolean;
   toolRegistry?: ToolRegistryLike;
   onEvent?: <K extends keyof LspHubEvents>(event: K, data: LspHubEvents[K]) => void;
   logger?: LoggerLike;

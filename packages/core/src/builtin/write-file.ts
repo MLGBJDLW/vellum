@@ -104,6 +104,7 @@ export const writeFileTool = defineTool({
 
       // Write the file
       await writeFile(resolvedPath, input.content, { encoding: "utf-8" });
+      ctx.onFileWritten?.(resolvedPath, created ? undefined : oldContent, input.content);
 
       // Generate diff metadata for modified files (not new files)
       let diffMeta: DiffMetadata | undefined;

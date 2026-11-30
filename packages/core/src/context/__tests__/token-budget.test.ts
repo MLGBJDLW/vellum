@@ -21,10 +21,11 @@ describe("token-budget", () => {
   // ==========================================================================
 
   describe("calculateOutputReserve", () => {
-    it("should return 27,000 for context windows ≤64K (REQ-TOK-001.1)", () => {
+    it("leaves room for history on small-window models", () => {
       expect(calculateOutputReserve(64_000)).toBe(27_000);
-      expect(calculateOutputReserve(32_000)).toBe(27_000);
-      expect(calculateOutputReserve(8_192)).toBe(27_000);
+      expect(calculateOutputReserve(32_000)).toBe(16_000);
+      expect(calculateOutputReserve(8_192)).toBe(4_096);
+      expect(calculateTokenBudget({ contextWindow: 4_096 }).historyBudget).toBe(1_536);
     });
 
     it("should return 30,000 for context windows 65K-128K (REQ-TOK-001.2)", () => {

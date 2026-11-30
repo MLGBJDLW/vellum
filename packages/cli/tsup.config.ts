@@ -31,19 +31,17 @@ export default defineConfig({
     const promptsSrc = resolve(__dirname, "../core/src/prompts/markdown");
     const promptsDest = resolve(__dirname, "dist/markdown");
     cpSync(promptsSrc, promptsDest, { recursive: true });
-    console.log("Copied prompts to dist/markdown");
+    cpSync(resolve(__dirname, "../eval/tasks"), resolve(__dirname, "dist/eval-tasks"), {
+      recursive: true,
+    });
+    cpSync(resolve(__dirname, "../core/src/skill/builtin"), resolve(__dirname, "dist/builtin"), {
+      recursive: true,
+      filter: (file) => !file.endsWith(".ts"),
+    });
   },
 
   // Bundle ALL workspace packages into the CLI
-  noExternal: [
-    "@vellum/core",
-    "@vellum/lsp",
-    "@vellum/mcp",
-    "@vellum/plugin",
-    "@vellum/provider",
-    "@vellum/sandbox",
-    "@vellum/shared",
-  ],
+  noExternal: [/^@vellum\//],
 
   // Keep native modules and large SDKs external
   external: [

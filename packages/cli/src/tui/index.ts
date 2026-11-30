@@ -37,7 +37,6 @@ export * from "./metrics-integration.js";
 // Resilience: Circuit breaker, rate limiter, fallback (T064-T066)
 export * from "./resilience.js";
 // Sandbox integration for shell tool execution (T063)
-export * from "./sandbox-integration.js";
 
 // Tip engine integration (T069)
 export * from "./tip-integration.js";

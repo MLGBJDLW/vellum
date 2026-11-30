@@ -34,6 +34,8 @@ export interface TruncateOptions {
 
   /** Whether to preserve tool pairs (default: true) */
   readonly preserveToolPairs?: boolean;
+  /** Additional messages the caller needs to retain. */
+  readonly protectedIds?: ReadonlySet<string>;
 
   /** Custom tokenizer function (default: estimate) */
   readonly tokenizer?: (message: ContextMessage) => number;
@@ -268,6 +270,8 @@ export function calculatePriority(
   if (message.role === "system") {
     return MessagePriority.SYSTEM;
   }
+
+  if (message.isSummary) return MessagePriority.ANCHOR;
 
   // ANCHOR: first user message (index 0 or 1 if system is at 0)
   // System messages are typically at index 0, so first user is often at 1
@@ -514,6 +518,7 @@ export function truncate(messages: ContextMessage[], options: TruncateOptions): 
     };
   }
 
+  const protectedIds = options.protectedIds;
   // Analyze tool pairs
   const toolPairAnalysis = analyzeToolPairs(messages);
 
@@ -531,7 +536,10 @@ export function truncate(messages: ContextMessage[], options: TruncateOptions): 
     }
 
     // Skip if already marked for removal
-    if (indicesToRemove.has(candidate.index)) {
+    if (
+      indicesToRemove.has(candidate.index) ||
+      protectedIds?.has(messages[candidate.index]?.id ?? "")
+    ) {
       continue;
     }
 
@@ -560,7 +568,7 @@ export function truncate(messages: ContextMessage[], options: TruncateOptions): 
         // and all parts can be removed (none are protected)
         const allRemovable = linkedIndices.every((idx) => {
           const msg = messages[idx];
-          if (!msg) return false;
+          if (!msg || protectedIds?.has(msg.id)) return false;
           const priority = calculatePriority(
             msg,
             idx,

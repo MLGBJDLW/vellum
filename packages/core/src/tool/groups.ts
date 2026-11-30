@@ -149,6 +149,8 @@ export const BUILTIN_TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
       "lsp_diagnostics",
       "lsp_hover",
       "lsp_definition",
+      "lsp_implementation",
+      "lsp_rename",
       "lsp_references",
       "lsp_symbols",
       "lsp_workspace_symbol",
@@ -199,7 +201,10 @@ export function getToolsInGroup(group: ToolGroup): readonly string[] {
  * @returns True if the tool is in the group
  */
 export function isToolInGroup(toolName: string, group: ToolGroup): boolean {
-  return BUILTIN_TOOL_GROUPS[group].tools.includes(toolName);
+  return (
+    (group === "mcp" && toolName.startsWith("mcp:")) ||
+    BUILTIN_TOOL_GROUPS[group].tools.includes(toolName)
+  );
 }
 
 /**
@@ -209,6 +214,7 @@ export function isToolInGroup(toolName: string, group: ToolGroup): boolean {
  * @returns The group name, or undefined if not found
  */
 export function findToolGroup(toolName: string): ToolGroup | undefined {
+  if (toolName.startsWith("mcp:")) return "mcp";
   for (const [group, config] of Object.entries(BUILTIN_TOOL_GROUPS)) {
     if (config.tools.includes(toolName)) {
       return group as ToolGroup;

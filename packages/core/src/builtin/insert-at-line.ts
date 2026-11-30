@@ -149,6 +149,7 @@ export const insertAtLineTool = defineTool({
 
       // Write the modified content
       await writeFile(resolvedPath, newContent, { encoding: "utf-8" });
+      ctx.onFileWritten?.(resolvedPath, content, newContent);
 
       // Generate diff metadata
       const relativePath = relative(ctx.workingDir, resolvedPath);

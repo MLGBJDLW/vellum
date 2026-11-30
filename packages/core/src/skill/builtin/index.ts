@@ -14,6 +14,7 @@
  * List of built-in skill names
  */
 export const BUILTIN_SKILL_NAMES = [
+  "install-skills",
   "typescript-testing",
   "react-components",
   "api-design",

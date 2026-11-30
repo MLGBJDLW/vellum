@@ -28,7 +28,7 @@ import { z } from "zod";
 /**
  * Session text content part
  */
-export const SessionTextPartSchema = z.object({
+export const SessionTextPartSchema = z.looseObject({
   type: z.literal("text"),
   text: z.string(),
 });
@@ -38,7 +38,7 @@ export type SessionTextPart = z.infer<typeof SessionTextPartSchema>;
 /**
  * Session tool call part
  */
-export const SessionToolPartSchema = z.object({
+export const SessionToolPartSchema = z.looseObject({
   type: z.literal("tool"),
   id: z.string(),
   name: z.string(),
@@ -50,7 +50,7 @@ export type SessionToolPart = z.infer<typeof SessionToolPartSchema>;
 /**
  * Session tool result part
  */
-export const SessionToolResultPartSchema = z.object({
+export const SessionToolResultPartSchema = z.looseObject({
   type: z.literal("tool_result"),
   toolId: z.string(),
   content: z.union([z.string(), z.unknown()]),
@@ -62,7 +62,7 @@ export type SessionToolResultPart = z.infer<typeof SessionToolResultPartSchema>;
 /**
  * Session reasoning/thinking content part
  */
-export const SessionReasoningPartSchema = z.object({
+export const SessionReasoningPartSchema = z.looseObject({
   type: z.literal("reasoning"),
   text: z.string(),
   startedAt: z.number().optional(),
@@ -74,7 +74,7 @@ export type SessionReasoningPart = z.infer<typeof SessionReasoningPartSchema>;
 /**
  * Session file attachment part
  */
-export const SessionFilePartSchema = z.object({
+export const SessionFilePartSchema = z.looseObject({
   type: z.literal("file"),
   url: z.string(),
   filename: z.string().optional(),
@@ -86,7 +86,7 @@ export type SessionFilePart = z.infer<typeof SessionFilePartSchema>;
 /**
  * Session image content part
  */
-export const SessionImagePartSchema = z.object({
+export const SessionImagePartSchema = z.looseObject({
   type: z.literal("image"),
   source: z.string(),
   mimeType: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
@@ -121,7 +121,7 @@ export type SessionRole = z.infer<typeof SessionRoleSchema>;
 /**
  * Session message metadata
  */
-export const SessionMessageMetadataSchema = z.object({
+export const SessionMessageMetadataSchema = z.looseObject({
   /** Session ID this message belongs to */
   sessionId: z.string().optional(),
   /** Timestamp when message was created */
@@ -133,7 +133,7 @@ export const SessionMessageMetadataSchema = z.object({
   /** Provider used for generation */
   provider: z.string().optional(),
   providerMetadata: z
-    .object({
+    .looseObject({
       provider: z.string(),
       model: z.string(),
       replay: z.array(z.record(z.string(), z.unknown())).optional(),
@@ -142,7 +142,7 @@ export const SessionMessageMetadataSchema = z.object({
     .optional(),
   /** Token usage statistics */
   tokens: z
-    .object({
+    .looseObject({
       input: z.number(),
       output: z.number(),
       reasoning: z.number().optional(),
@@ -161,7 +161,7 @@ export type SessionMessageMetadata = z.infer<typeof SessionMessageMetadataSchema
 /**
  * Session message schema with part-based content
  */
-export const SessionMessageSchema = z.object({
+export const SessionMessageSchema = z.looseObject({
   /** Unique message identifier */
   id: z.string(),
   /** Role of the message sender */

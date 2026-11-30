@@ -3,7 +3,7 @@
  * @module @vellum/eval
  */
 
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { EvalTask, TaskFilter } from "./types.js";
@@ -25,8 +25,20 @@ const TaskCategorySchema = z.enum([
 
 const DifficultySchema = z.enum(["easy", "medium", "hard"]);
 
+// Task paths must remain portable, workspace-relative filenames.
+const workspaceFile = z
+  .string()
+  .min(1)
+  .transform((value) => value.replaceAll("\\", "/"))
+  .refine(
+    (value) =>
+      !/[:\\]/.test(value) &&
+      value.split("/").every((part) => part !== "" && part !== "." && part !== ".."),
+    "Expected a relative workspace file path"
+  );
+
 const TaskFileSchema = z.object({
-  path: z.string().min(1),
+  path: workspaceFile,
   content: z.string(),
 });
 
@@ -37,7 +49,7 @@ const LLMJudgeConfigSchema = z.object({
 });
 
 const ExpectedFileSchema = z.object({
-  path: z.string().min(1),
+  path: workspaceFile,
   match: z.enum(["exact", "contains", "regex"]),
   content: z.string(),
   weight: z.number().min(0).optional(),
@@ -67,7 +79,7 @@ const MockScriptSchema = z.object({
 });
 
 const EvalTaskSchema = z.object({
-  id: z.string().min(1),
+  id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),
   name: z.string().min(1),
   category: TaskCategorySchema,
   difficulty: DifficultySchema,
@@ -129,15 +141,10 @@ export class TaskLoader {
     const taskFiles = await this.findAllTaskFiles();
 
     for (const filePath of taskFiles) {
-      try {
-        const task = await this.loadTaskFromFile(filePath);
-
-        if (this.matchesFilter(task, filter)) {
-          tasks.push(task);
-          this.cache.set(task.id, task);
-        }
-      } catch (error) {
-        console.warn(`Failed to load task from ${filePath}:`, error);
+      const task = await this.loadTaskFromFile(filePath);
+      if (this.matchesFilter(task, filter)) {
+        tasks.push(task);
+        this.cache.set(task.id, task);
       }
     }
 
@@ -214,21 +221,11 @@ export class TaskLoader {
     const files: string[] = [];
 
     const scan = async (dir: string): Promise<void> => {
-      try {
-        const entries = await readdir(dir);
-
-        for (const entry of entries) {
-          const fullPath = join(dir, entry);
-          const stats = await stat(fullPath);
-
-          if (stats.isDirectory()) {
-            await scan(fullPath);
-          } else if (entry.endsWith(".json")) {
-            files.push(fullPath);
-          }
-        }
-      } catch {
-        // Directory doesn't exist or not accessible
+      const entries = await readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        const fullPath = join(dir, entry.name);
+        if (entry.isDirectory()) await scan(fullPath);
+        else if (entry.isFile() && entry.name.endsWith(".json")) files.push(fullPath);
       }
     };
 

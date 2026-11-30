@@ -7,16 +7,13 @@
  * @see packages/core/src/git/service.ts
  * @see packages/core/src/git/operations.ts
  *
- * NOTE: The GitSnapshotService's patch() method compares a snapshot tree to the
- * current index (not the working directory). To detect working directory changes,
- * you must stage changes first (e.g., via another track() call).
  */
 
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { type SimpleGit, simpleGit } from "simple-git";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitSnapshotLock } from "../lock.js";
 import { GitOperations } from "../operations.js";
 import { GitSnapshotService } from "../service.js";
@@ -188,43 +185,193 @@ describe("GitSnapshotService Integration", { timeout: 60000 }, () => {
         expect(result1.value).toBe(result2.value);
       }
     });
+
+    it("captures a new repository before its first commit", async () => {
+      const unborn = await createTempDir();
+      try {
+        await simpleGit(unborn).init();
+        await createFile(unborn, "first.txt", "initial");
+        const ops = new GitOperations(unborn);
+        expect((await ops.stageAll()).ok).toBe(true);
+        const tree = await ops.writeTree();
+        if (!tree.ok) throw tree.error;
+        expect(await simpleGit(unborn).raw(["show", `${tree.value}:first.txt`])).toBe("initial");
+        await ops.clearIndex();
+      } finally {
+        await removeTempDir(unborn);
+      }
+    });
+
+    it.skipIf(process.platform !== "win32")(
+      "rejects a visible external junction and skips ignored directories",
+      async () => {
+        const outside = await createTempDir();
+        try {
+          await createFile(outside, "private.txt", "outside");
+          await createFile(tempDir, "linked/private.txt", "checkpoint");
+          const previous = await service.track();
+          if (!previous.ok || !previous.value) throw new Error("Missing checkpoint");
+          await fs.unlink(path.join(tempDir, "linked", "private.txt"));
+          await fs.rmdir(path.join(tempDir, "linked"));
+          await fs.symlink(outside, path.join(tempDir, "linked"), "junction");
+          await createFile(tempDir, ".gitignore", "linked/\n");
+          const clean = await service.track();
+          if (!clean.ok || !clean.value) throw new Error("Missing checkpoint");
+          expect(await git.raw(["ls-tree", "-r", "--name-only", clean.value])).not.toContain(
+            "private.txt"
+          );
+          await fs.unlink(path.join(tempDir, ".gitignore"));
+          expect((await service.track()).ok).toBe(false);
+          expect((await service.patch(clean.value)).ok).toBe(false);
+          expect((await service.diffFull(clean.value)).ok).toBe(false);
+          expect((await service.restore(previous.value)).ok).toBe(false);
+          expect(await fs.readFile(path.join(outside, "private.txt"), "utf8")).toBe("outside");
+        } finally {
+          await removeTempDir(outside);
+        }
+      }
+    );
   });
 
   // ===========================================================================
   // T034.2: patch() - Detect changes since snapshot
   //
-  // NOTE: The current implementation uses `git diff-tree <tree>` which requires
-  // a commit to show changes (comparing to parent). For tree objects created by
-  // write-tree, this doesn't work as expected. The `diffNames` operation would
-  // need to use `git diff-index <tree>` instead to compare tree to index.
-  //
-  // The `diff()` method works correctly because it uses `git diff <tree>` which
-  // compares tree to working directory. For change detection, use `diff()` instead
-  // of `patch()` when working with tree objects.
-  //
-  // These tests verify the current behavior for documentation purposes.
-  // ===========================================================================
+  it("preserves the developer's index during checkpoint and restore", async () => {
+    await createFile(tempDir, "README.md", "staged\n");
+    await git.add("README.md");
+    const before = await fs.readFile(path.join(tempDir, ".git", "index"));
+    await createFile(tempDir, "README.md", "working copy\n");
+    const snapshot = await service.track();
+    if (!snapshot.ok || !snapshot.value) throw new Error("Missing checkpoint");
+    await createFile(tempDir, "README.md", "later\n");
+    expect((await service.restore(snapshot.value)).ok).toBe(true);
+    expect(await readFile(tempDir, "README.md")).toBe("working copy\n");
+    expect(await fs.readFile(path.join(tempDir, ".git", "index"))).toEqual(before);
+  });
+
+  it("scopes checkpoints to the requested directory of a linked worktree", async () => {
+    const linked = await fs.mkdtemp(path.join(os.tmpdir(), "vellum-linked-worktree-"));
+    try {
+      await createFile(tempDir, "nested/ignored.txt", "tracked");
+      await git.add("nested/ignored.txt");
+      await git.commit("Add tracked file");
+      await git.raw(["worktree", "add", "--detach", linked, "HEAD"]);
+      const linkedGit = simpleGit(linked);
+      await createFile(linked, "root-only.txt", "staged");
+      await linkedGit.add("root-only.txt");
+      await createFile(linked, "nested/only.txt", "workspace");
+      await createFile(linked, "nested/.gitignore", "ignored*.txt\n");
+      await createFile(linked, "nested/ignored-new.txt", "untracked");
+      await createFile(linked, "nested/ignored.txt", "tracked working copy");
+      const before = await linkedGit.raw(["ls-files", "--stage"]);
+      const nested = new GitOperations(path.join(linked, "nested"));
+      expect((await nested.stageAll()).ok).toBe(true);
+      const tree = await nested.writeTree();
+      if (!tree.ok) throw tree.error;
+      expect(
+        (await linkedGit.raw(["ls-tree", "--name-only", tree.value])).trimEnd().split("\n")
+      ).toEqual([".gitignore", "ignored.txt", "only.txt"]);
+      expect(await linkedGit.raw(["show", `${tree.value}:ignored.txt`])).toBe(
+        "tracked working copy"
+      );
+      expect(await linkedGit.raw(["ls-files", "--stage"])).toBe(before);
+      await nested.clearIndex();
+    } finally {
+      await git.raw(["worktree", "remove", "--force", linked]).catch(() => {});
+      await removeTempDir(linked);
+    }
+  });
 
   describe("patch()", () => {
-    it("should return empty array for tree objects (current limitation)", async () => {
-      // Create initial file and snapshot
-      await createFile(tempDir, "original.txt", "original\n");
-      const trackResult = await service.track();
-      expect(trackResult.ok).toBe(true);
-      const snapshotHash = trackResult.ok ? (trackResult.value ?? "") : "";
-
-      // Add new file and stage
+    it("includes unstaged additions, edits, and deletions without changing the user index", async () => {
+      await createFile(tempDir, "original.txt", "before\n");
+      await createFile(tempDir, "delete.txt", "remove me\n");
+      const snapshot = await service.track();
+      if (!snapshot.ok || !snapshot.value) throw new Error("No checkpoint");
+      const before = await git.raw(["ls-files", "--stage"]);
       await createFile(tempDir, "new-file.txt", "new content\n");
-      await service.track();
+      await createFile(tempDir, "original.txt", "after\n");
+      await fs.unlink(path.join(tempDir, "delete.txt"));
 
-      // patch() with diff-tree on a tree object returns empty
-      // because tree objects don't have parents to compare against
-      const patchResult = await service.patch(snapshotHash);
-      expect(patchResult.ok).toBe(true);
-      if (patchResult.ok) {
-        // Current limitation: diff-tree on tree objects returns empty
-        // This documents the current behavior, not the ideal behavior
-        expect(patchResult.value.files).toHaveLength(0);
+      const result = await service.patch(snapshot.value);
+      if (!result.ok) throw result.error;
+      expect(result.value.files).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: "delete.txt", type: "deleted" }),
+          expect.objectContaining({ path: "new-file.txt", type: "added" }),
+          expect.objectContaining({ path: "original.txt", type: "modified" }),
+        ])
+      );
+      const diff = await service.diff(snapshot.value);
+      if (!diff.ok) throw diff.error;
+      expect(diff.value).toContain("+new content");
+      expect(await git.raw(["ls-files", "--stage"])).toBe(before);
+      expect(
+        (await fs.readdir(path.join(tempDir, ".git"))).filter((name) =>
+          name.startsWith("vellum-index-")
+        )
+      ).toEqual([]);
+    });
+
+    it("keeps interleaved snapshot transactions independent in the same worktree", async () => {
+      const other = new GitOperations(tempDir);
+      try {
+        await createFile(tempDir, "revision", "first");
+        expect((await operations.stageAll()).ok).toBe(true);
+        await createFile(tempDir, "revision", "second");
+        expect((await other.stageAll()).ok).toBe(true);
+        const first = await operations.writeTree();
+        const second = await other.writeTree();
+        if (!first.ok || !second.ok) throw new Error("Missing trees");
+        expect(first.value).not.toBe(second.value);
+        expect(await git.raw(["show", `${first.value}:revision`])).toBe("first");
+        expect(await git.raw(["show", `${second.value}:revision`])).toBe("second");
+        expect((await operations.readTree(first.value)).ok).toBe(true);
+        expect((await other.readTree(second.value)).ok).toBe(true);
+        expect((await operations.checkoutIndex()).ok).toBe(true);
+        expect(await fs.readFile(path.join(tempDir, "revision"), "utf8")).toBe("first");
+      } finally {
+        await Promise.all([operations.clearIndex(), other.clearIndex()]);
+      }
+    });
+
+    it("reads live symlinks as Git blobs when gathering file contents", async () => {
+      const outside = await createTempDir();
+      try {
+        const target = path.join(outside, "outside.txt");
+        await fs.writeFile(target, "host file contents");
+        const name = path.join(tempDir, "link.txt");
+        await git.addConfig("core.symlinks", "true");
+        let emulated = false;
+        try {
+          await fs.symlink(target, name, "file");
+        } catch (error) {
+          if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM")
+            throw error;
+          // Git's checkout representation on Windows without symlink privileges.
+          emulated = true;
+          await git.addConfig("core.symlinks", "false");
+          await fs.writeFile(name, target);
+        }
+        const blob = (await git.raw(["hash-object", "-w", "README.md"])).trim();
+        await git.raw(["update-index", "--add", "--cacheinfo", `120000,${blob},link.txt`]);
+        const base = (await git.raw(["write-tree"])).trim();
+        const capture = operations.captureWorkingTree.bind(operations);
+        vi.spyOn(operations, "captureWorkingTree").mockImplementation(async (hash) => {
+          const tree = await capture(hash);
+          if (!tree.ok) throw tree.error;
+          expect(await git.raw(["ls-tree", tree.value, "--", "link.txt"])).toContain("120000 blob");
+          if (emulated) await fs.writeFile(name, "working directory changed after capture");
+          return tree;
+        });
+        const diff = await service.diffFull(base);
+        if (!diff.ok) throw diff.error;
+        const content = diff.value.find((file) => file.path === "link.txt")?.afterContent;
+        expect(content).toBeDefined();
+        expect(path.normalize(content ?? "")).toBe(target);
+        expect(content).not.toContain("host file contents");
+      } finally {
+        await removeTempDir(outside);
       }
     });
 
@@ -332,7 +479,7 @@ describe("GitSnapshotService Integration", { timeout: 60000 }, () => {
 
       // Add new file and stage it
       await createFile(tempDir, "new.txt", "new content\n");
-      await git.add("new.txt");
+      await operations.stageAll();
 
       // Get diff comparing tree to index (where the staged new file is)
       // Note: git diff <tree> compares to working dir, but staged files show
@@ -360,6 +507,52 @@ describe("GitSnapshotService Integration", { timeout: 60000 }, () => {
         expect(diff).toContain("-old content");
       }
     });
+  });
+
+  it("validates the whole patch and restores only the literal file", async () => {
+    const outside = await createTempDir();
+    try {
+      await createFile(outside, "keep", "outside");
+      await createFile(tempDir, "keep", "inside");
+      await createFile(tempDir, "item[1].txt", "literal");
+      await createFile(tempDir, "item1.txt", "sibling");
+      await git.add(".");
+      await git.commit("Add literal filenames");
+      const hash = (await git.revparse(["HEAD"])).trim();
+      const link = path.join(tempDir, "linked");
+      await fs.symlink(outside, link, process.platform === "win32" ? "junction" : "dir");
+      for (const file of [
+        { type: "added", path: path.relative(tempDir, path.join(outside, "keep")) },
+        { type: "added", path: path.join(outside, "keep") },
+        { type: "modified", path: ".git/config" },
+        { type: "added", path: "linked/keep" },
+        { type: "renamed", path: "name", oldPath: "linked/keep" },
+      ] as const) {
+        const result = await service.revert(hash, {
+          files: [{ type: "added", path: "keep" }, file],
+        });
+        expect(result.ok).toBe(false);
+        expect(await fs.readFile(path.join(tempDir, "keep"), "utf8")).toBe("inside");
+      }
+      await createFile(tempDir, "item[1].txt", "changed");
+      await createFile(tempDir, "item1.txt", "keep changes");
+      expect(
+        (
+          await service.revert(hash, {
+            files: [
+              { type: "modified", path: "item[1].txt" },
+              { type: "added", path: "linked" },
+            ],
+          })
+        ).ok
+      ).toBe(true);
+      expect(await fs.readFile(path.join(tempDir, "item[1].txt"), "utf8")).toBe("literal");
+      expect(await fs.readFile(path.join(tempDir, "item1.txt"), "utf8")).toBe("keep changes");
+      await expect(fs.lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await fs.readFile(path.join(outside, "keep"), "utf8")).toBe("outside");
+    } finally {
+      await removeTempDir(outside);
+    }
   });
 
   // ===========================================================================

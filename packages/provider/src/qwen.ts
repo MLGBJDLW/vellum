@@ -179,7 +179,11 @@ export class QwenProvider extends OpenAICompatibleProvider {
     }
     if (!enabled) {
       const limit = typeof body.max_tokens === "number" ? body.max_tokens : params.maxTokens;
-      if (params.model === "qwen4-max" && limit !== undefined && limit > 131_072) {
+      if (
+        getModelInfo("qwen", params.model).id === "qwen4-max" &&
+        limit !== undefined &&
+        limit > 131_072
+      ) {
         body.max_tokens = 131_072;
       }
       delete body.thinking_budget;

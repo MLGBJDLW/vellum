@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 
+import { PrivacyFilter } from "../../privacy/filter.js";
 import type { LogEntry, LogTransport } from "../types.js";
 
 /**
@@ -35,6 +36,7 @@ export interface RotatingFileOptions {
  * ```
  */
 export class RotatingFileTransport implements LogTransport {
+  private readonly privacy = new PrivacyFilter();
   private readonly filepath: string;
   private readonly maxSize: number;
   private readonly maxFiles: number;
@@ -62,7 +64,7 @@ export class RotatingFileTransport implements LogTransport {
    * Write a log entry to the file (alias for log).
    */
   write(entry: LogEntry): void {
-    const line = `${JSON.stringify(entry)}\n`;
+    const line = `${JSON.stringify(this.privacy.filterObject(entry))}\n`;
     const bytes = Buffer.byteLength(line, "utf8");
 
     if (this.currentSize + bytes > this.maxSize) {

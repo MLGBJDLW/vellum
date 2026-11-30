@@ -9,12 +9,12 @@
 
 import { Box, Text } from "ink";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useTUITranslation } from "../../i18n/index.js";
 import {
   highlightCodeSync,
+  initializeHighlighter,
   isHighlighterReady,
-  preloadHighlighter,
 } from "../../services/syntax-highlighter.js";
 import { useTheme } from "../../theme/index.js";
 
@@ -40,6 +40,8 @@ export interface CodeBlockProps {
   readonly highlight?: number[];
   /** Use Shiki for highlighting (default: true if available) */
   readonly useShiki?: boolean;
+  /** Show an unfinished streamed fence without repeatedly tokenizing it. */
+  readonly streaming?: boolean;
   /** Callback when copy button is clicked */
   readonly onCopy?: (code: string) => void;
 }
@@ -209,17 +211,13 @@ function tokenizeLine(line: string, language: string | undefined): Token[] {
   // Sort by start position
   tokens.sort((a, b) => a.start - b.start);
 
-  // Remove overlapping tokens (keep first match - higher priority)
+  // Matches are sorted by start, so only the end of the last accepted token matters.
   const nonOverlapping: typeof tokens = [];
+  let acceptedEnd = 0;
   for (const token of tokens) {
-    const hasOverlap = nonOverlapping.some(
-      (existing) =>
-        (token.start >= existing.start && token.start < existing.end) ||
-        (token.end > existing.start && token.end <= existing.end)
-    );
-    if (!hasOverlap) {
-      nonOverlapping.push(token);
-    }
+    if (token.start < acceptedEnd) continue;
+    nonOverlapping.push(token);
+    acceptedEnd = token.end;
   }
 
   // Build final token list with plain text gaps
@@ -320,15 +318,17 @@ function CodeLine({
         </Box>
       )}
       <Box flexGrow={1}>
-        {isHighlighted && (
-          <Text backgroundColor={theme.semantic.background.elevated} color={theme.colors.warning}>
-            {"▶ "}
-          </Text>
-        )}
-        {tokens.map((token, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: Stateless text cells are identified by their position, including repeated text.
-          <TokenRenderer key={`${lineNumber}-${index}-${token.type}`} token={token} />
-        ))}
+        <Text>
+          {isHighlighted && (
+            <Text backgroundColor={theme.semantic.background.elevated} color={theme.colors.warning}>
+              {"▶ "}
+            </Text>
+          )}
+          {tokens.map((token, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: Stateless text cells are identified by their position, including repeated text.
+            <TokenRenderer key={`${lineNumber}-${index}-${token.type}`} token={token} />
+          ))}
+        </Text>
       </Box>
     </Box>
   );
@@ -396,7 +396,7 @@ function CodeHeader({ language, showCopyButton }: CodeHeaderProps): React.ReactE
  * />
  * ```
  */
-export function CodeBlock({
+export const CodeBlock = memo(function CodeBlock({
   code,
   language,
   showLineNumbers = false,
@@ -404,37 +404,10 @@ export function CodeBlock({
   maxHeight,
   highlight = [],
   useShiki = true,
+  streaming = false,
   onCopy,
 }: CodeBlockProps): React.ReactElement {
   const { theme } = useTheme();
-  const [shikiOutput, setShikiOutput] = useState<string | null>(null);
-  const [highlighterReady, setHighlighterReady] = useState(isHighlighterReady());
-
-  // Preload highlighter on mount
-  useEffect(() => {
-    if (useShiki && !highlighterReady) {
-      preloadHighlighter();
-      // Check periodically if highlighter is ready
-      const interval = setInterval(() => {
-        if (isHighlighterReady()) {
-          setHighlighterReady(true);
-          clearInterval(interval);
-        }
-      }, 100);
-      return () => clearInterval(interval);
-    }
-  }, [useShiki, highlighterReady]);
-
-  // Try Shiki highlighting when ready
-  useEffect(() => {
-    if (useShiki && highlighterReady) {
-      const result = highlightCodeSync(code, { lang: language });
-      if (result?.success) {
-        setShikiOutput(result.output);
-      }
-    }
-  }, [code, language, useShiki, highlighterReady]);
-
   // Parse code into lines (for fallback rendering)
   const lines = useMemo(() => {
     const result = code.split("\n");
@@ -444,6 +417,42 @@ export function CodeBlock({
     }
     return result;
   }, [code]);
+
+  // Bound grammar and fallback tokenization cost without dropping any visible text.
+  // Long generated lines are particularly expensive for regex-backed grammars.
+  const plain = useMemo(
+    () =>
+      streaming ||
+      code.length > 8192 ||
+      lines.length > 150 ||
+      lines.some((line) => line.length > 512),
+    [code.length, lines, streaming]
+  );
+  const canUseShiki = useShiki && !plain && !showLineNumbers && highlight.length === 0;
+  const hasCode = code.length > 0;
+  const [ready, setReady] = useState(isHighlighterReady);
+
+  useEffect(() => {
+    if (!canUseShiki || ready || !hasCode) return;
+    let active = true;
+    void initializeHighlighter().then(
+      () => {
+        if (active) setReady(true);
+      },
+      () => {
+        /* Keep rendering with the fallback grammar. */
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [canUseShiki, ready, hasCode]);
+
+  const shikiOutput = useMemo(() => {
+    if (!canUseShiki || !ready) return null;
+    const result = highlightCodeSync(code, { lang: language });
+    return result?.success ? result.output : null;
+  }, [canUseShiki, ready, code, language]);
 
   // Calculate line number width
   const lineNumberWidth = useMemo(() => String(lines.length).length, [lines.length]);
@@ -469,18 +478,13 @@ export function CodeBlock({
     onCopy?.(code);
   }, [code, onCopy]);
 
-  // Use Shiki output if available, otherwise fall back to regex highlighting
-  const useShikiOutput = shikiOutput !== null && !showLineNumbers && highlight.length === 0;
-
-  // For Shiki output with maxHeight, we need to truncate
-  const shikiLines = useMemo(() => {
-    if (!shikiOutput) return [];
-    const result = shikiOutput.split("\n");
-    if (maxHeight !== undefined && result.length > maxHeight) {
-      return result.slice(0, maxHeight);
-    }
-    return result;
-  }, [shikiOutput, maxHeight]);
+  const singleText = !showLineNumbers && highlight.length === 0 && (plain || shikiOutput !== null);
+  const visibleText = useMemo(() => {
+    if (shikiOutput === null) return displayLines.join("\n");
+    return maxHeight === undefined
+      ? shikiOutput
+      : shikiOutput.split("\n").slice(0, maxHeight).join("\n");
+  }, [shikiOutput, maxHeight, displayLines]);
 
   return (
     <Box flexDirection="column">
@@ -494,25 +498,24 @@ export function CodeBlock({
         borderTop={!showHeader}
         paddingX={1}
       >
-        {useShikiOutput
-          ? // Shiki-highlighted output (pre-colored ANSI)
-            // biome-ignore lint/suspicious/noArrayIndexKey: shiki lines are stable ANSI output from highlighter
-            shikiLines.map((line, index) => <Text key={`shiki-line-${index}`}>{line}</Text>)
-          : // Fallback regex highlighting
-            displayLines.map((line, index) => {
-              const lineNumber = index + 1;
-              return (
-                <CodeLine
-                  key={`line-${lineNumber}`}
-                  lineNumber={lineNumber}
-                  content={line}
-                  language={language}
-                  showLineNumbers={showLineNumbers}
-                  isHighlighted={highlightSet.has(lineNumber)}
-                  lineNumberWidth={lineNumberWidth}
-                />
-              );
-            })}
+        {singleText ? (
+          <Text>{visibleText}</Text>
+        ) : (
+          displayLines.map((line, index) => {
+            const lineNumber = index + 1;
+            return (
+              <CodeLine
+                key={`line-${lineNumber}`}
+                lineNumber={lineNumber}
+                content={line}
+                language={plain ? undefined : language}
+                showLineNumbers={showLineNumbers}
+                isHighlighted={highlightSet.has(lineNumber)}
+                lineNumberWidth={lineNumberWidth}
+              />
+            );
+          })
+        )}
         {hasMoreLines && (
           <Box marginTop={0}>
             <Text color={theme.semantic.text.muted} dimColor>
@@ -523,6 +526,6 @@ export function CodeBlock({
       </Box>
     </Box>
   );
-}
+});
 
 export default CodeBlock;

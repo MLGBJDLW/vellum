@@ -345,17 +345,31 @@ export function classifyProviderError(error: unknown): ErrorClassification {
     };
   }
 
-  // Handle errors with status codes (HTTP errors)
+  const message = getErrorMessage(error).toLowerCase();
+  const errorName = error instanceof Error ? error.name.toLowerCase() : "";
+  const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+  const contextOverflow =
+    code === "context_length_exceeded" ||
+    /context[ _](?:length|window).*?(?:exceed|limit|maximum|too (?:long|large))|maximum context length|prompt is too long|input token count .*exceeds|token limit (?:exceeded|reached)/.test(
+      message
+    );
+
+  // Preserve admission/authentication failures even when a rate-limit message mentions tokens.
   if (hasStatusCode(error)) {
     const statusCode = error.status ?? error.statusCode;
     if (statusCode !== undefined) {
-      return classifyHttpStatus(statusCode);
+      if ((statusCode === 400 || statusCode === 413 || statusCode === 422) && contextOverflow) {
+        return classifyByErrorType("context_overflow");
+      }
+      const classification = classifyHttpStatus(statusCode);
+      const retryAfter = classification.retryable ? extractRetryAfter(error) : undefined;
+      return retryAfter === undefined
+        ? classification
+        : { ...classification, retryDelayMs: retryAfter };
     }
   }
 
-  // Get error message for pattern matching
-  const message = getErrorMessage(error).toLowerCase();
-  const errorName = error instanceof Error ? error.name.toLowerCase() : "";
+  if (contextOverflow) return classifyByErrorType("context_overflow");
 
   // Classify by error type/message patterns
   const errorType = identifyErrorType(message, errorName);
@@ -562,16 +576,6 @@ function identifyErrorType(message: string, errorName: string): ErrorTypeIdentif
     return "abort";
   }
 
-  // Context overflow patterns
-  if (
-    message.includes("context") ||
-    message.includes("token limit") ||
-    message.includes("max_tokens") ||
-    message.includes("context_length")
-  ) {
-    return "context_overflow";
-  }
-
   // Content filter patterns
   if (
     message.includes("content filter") ||
@@ -649,20 +653,25 @@ function extractRetryAfter(error: unknown): number | undefined {
   // Check headers object
   if (typeof e.headers === "object" && e.headers !== null) {
     const headers = e.headers as Record<string, unknown>;
-    const retryAfter = headers["retry-after"] ?? headers["Retry-After"];
-    if (typeof retryAfter === "string") {
-      const seconds = parseInt(retryAfter, 10);
-      if (!Number.isNaN(seconds)) {
-        return seconds * 1000; // Convert to milliseconds
-      }
-    }
-    if (typeof retryAfter === "number") {
+    const retryAfter =
+      e.headers instanceof Headers
+        ? e.headers.get("retry-after")
+        : (headers["retry-after"] ?? headers["Retry-After"]);
+    if (typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter >= 0)
       return retryAfter * 1000;
+    if (typeof retryAfter === "string") {
+      const value = retryAfter.trim();
+      if (/^\d+(?:\.\d+)?$/.test(value)) return Number(value) * 1000;
+      // HTTP-date values are supplied by some gateways instead of delta-seconds.
+      if (/^[A-Za-z]{3},/.test(value)) {
+        const date = Date.parse(value);
+        if (Number.isFinite(date)) return Math.max(0, date - Date.now());
+      }
     }
   }
 
   // Check direct retryAfter property
-  if (typeof e.retryAfter === "number") {
+  if (typeof e.retryAfter === "number" && Number.isFinite(e.retryAfter) && e.retryAfter >= 0) {
     return e.retryAfter * 1000;
   }
 
@@ -693,7 +702,7 @@ function extractRequestId(error: unknown): string | undefined {
     ];
 
     for (const header of requestIdHeaders) {
-      const value = headers[header];
+      const value = e.headers instanceof Headers ? e.headers.get(header) : headers[header];
       if (typeof value === "string") {
         return value;
       }

@@ -404,6 +404,8 @@ export class DefaultPermissionChecker implements PermissionChecker {
   #inferPermissionType(toolName: string, params: unknown): PermissionType {
     // Check for known tool patterns
     const lowerName = toolName.toLowerCase();
+    // A server-selected name like mcp:server/write_file must retain MCP permissions.
+    if (lowerName.startsWith("mcp:")) return "mcp";
 
     if (lowerName.includes("bash") || lowerName.includes("shell") || lowerName.includes("exec")) {
       return "bash";
