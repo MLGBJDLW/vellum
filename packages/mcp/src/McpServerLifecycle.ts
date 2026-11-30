@@ -38,6 +38,8 @@ export interface LifecycleOptions {
   oauthManager?: McpOAuthManager;
   /** Protocol version string for client handshake */
   protocolVersion: string;
+  canConnect?: (config: McpServerConfig) => boolean;
+  signal?: AbortSignal;
   /** Event emitter callback */
   emitEvent?: <K extends keyof McpHubEvents>(event: K, data: McpHubEvents[K]) => void;
 }
@@ -91,6 +93,8 @@ export class McpServerLifecycle {
   private readonly capabilityDiscovery: McpCapabilityDiscovery;
   private readonly oauthManager?: McpOAuthManager;
   private readonly protocolVersion: string;
+  private readonly canConnect?: (config: McpServerConfig) => boolean;
+  private readonly signal?: AbortSignal;
   private readonly emitEvent?: LifecycleOptions["emitEvent"];
 
   /** Source file watchers for stdio servers (build/index.js pattern) */
@@ -107,6 +111,8 @@ export class McpServerLifecycle {
     this.capabilityDiscovery = options.capabilityDiscovery;
     this.oauthManager = options.oauthManager;
     this.protocolVersion = options.protocolVersion;
+    this.canConnect = options.canConnect;
+    this.signal = options.signal;
     this.emitEvent = options.emitEvent;
   }
 
@@ -186,7 +192,13 @@ export class McpServerLifecycle {
             this.handleTransportClose(name);
         };
         try {
-          await client.connect(candidate);
+          if (this.canConnect && !this.canConnect(config))
+            throw new McpConnectionError("MCP workspace trust has changed", name);
+          this.signal?.throwIfAborted();
+          await client.connect(candidate, {
+            signal: this.signal,
+            timeout: config.timeout ? config.timeout * 1000 : undefined,
+          });
         } catch (error) {
           await client.close().catch(() => {});
           throw error;

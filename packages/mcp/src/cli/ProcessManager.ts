@@ -182,8 +182,12 @@ export class ProcessManager {
    *
    * @param handler - Async or sync cleanup function
    */
-  onCleanup(handler: CleanupHandler): void {
+  onCleanup(handler: CleanupHandler): () => void {
     this.cleanupHandlers.push(handler);
+    return () => {
+      const index = this.cleanupHandlers.indexOf(handler);
+      if (index >= 0) this.cleanupHandlers.splice(index, 1);
+    };
   }
 
   /**

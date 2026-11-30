@@ -146,7 +146,9 @@ export class LspHub {
   async reloadConfig(): Promise<void> {
     const projectPath = await this.options.getProjectConfigPath?.();
     const workspaceRoot = projectPath ? dirname(dirname(projectPath)) : process.cwd();
-    this.config = await loadLspConfig(workspaceRoot);
+    this.config = await loadLspConfig(
+      this.options.canStartServer?.() === false ? undefined : workspaceRoot
+    );
     this.emitEvent("config:reloaded", {
       serverIds: Object.keys(this.config.servers),
     });
@@ -406,7 +408,7 @@ export class LspHub {
     serverId: string,
     filePath: string
   ): Promise<LanguageClient | undefined> {
-    if (!this.config) return undefined;
+    if (!this.config || this.options.canStartServer?.() === false) return undefined;
 
     const config = getServerConfig(this.config, serverId);
     if (!config || !config.enabled || this.config.disabled.includes(serverId)) {

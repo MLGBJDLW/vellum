@@ -25,7 +25,7 @@ MCP servers are configured in `~/.vellum/mcp.json`:
 
 ### Project-Level Config
 
-You can also add a project-specific config at `.vellum/mcp.json` in your project root. Project configs are merged with the global config.
+Both `vellum chat` and `vellum run` discover configured tools. Use `/trust` in a workspace to allow local stdio server processes and merge the project's `.vellum/mcp.json` with user settings. An untrusted workspace can use remote servers from user settings. Chat refreshes its connections when workspace trust changes.
 
 ## Adding Servers
 

@@ -522,6 +522,7 @@ describe("ToolAllowlistFilter", () => {
 describe("createAllowAllFilter", () => {
   it("should create filter that allows all tools", () => {
     const filter = createAllowAllFilter();
+    expect(filter.isAllowed("mcp:fixture/echo")).toBe(true);
 
     expect(filter.isAllowed("anything")).toBe(true);
     expect(filter.isAllowed("ReadFile")).toBe(true);

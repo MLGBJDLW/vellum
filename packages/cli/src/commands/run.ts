@@ -3,17 +3,17 @@ import {
   AgentLoop,
   type ApprovalPolicy,
   BUILTIN_CODING_MODES,
-  createAgentFactory,
   createDefaultPermissionChecker,
-  getToolEventBus,
+  createToolRegistry,
   LLM,
   policyToTrustPreset,
   TerminationReason,
   TrustPresetManager,
-  UnifiedToolContainer,
 } from "@vellum/core";
+import { createOAuthCredentialAdapter, type McpHub } from "@vellum/mcp";
 import { createId } from "@vellum/shared";
-import { getOrCreateOrchestrator, resetOrchestrator } from "../orchestrator-singleton.js";
+import { createCliMcpHub } from "../mcp-runtime.js";
+import { WorkspaceRuntime } from "../workspace-runtime.js";
 import { getEffectiveThinkingConfig } from "./think.js";
 
 export interface RunOptions {
@@ -33,13 +33,16 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
   const output: string[] = [];
 
   let agentLoop: AgentLoop | undefined;
-  let cleanup: (() => void) | undefined;
+  let cleanup: (() => Promise<void>) | undefined;
+  let mcp: McpHub | undefined;
   let stopped: string | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let readingInput = false;
   const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
   let toolCalls = 0;
+  const shutdown = new AbortController();
   const onInterrupt = () => {
+    shutdown.abort();
     stopped = "Interrupted; subagent progress is available with vellum resume.";
     if (readingInput) options.input?.destroy(new Error("Input interrupted"));
     agentLoop?.cancel("CLI interrupted");
@@ -48,6 +51,10 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
   process.once("SIGTERM", onInterrupt);
 
   try {
+    if (options.timeout !== undefined) {
+      deadline = setTimeout(onInterrupt, options.timeout);
+      deadline.unref();
+    }
     if (options.input) {
       readingInput = true;
       options.input.setEncoding("utf8");
@@ -67,16 +74,6 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
 
     const modeConfig = BUILTIN_CODING_MODES.orch;
 
-    const factoryResult = await createAgentFactory({
-      cwd: process.cwd(),
-      projectRoot: process.cwd(),
-      role: "orchestrator",
-      mode: "orch",
-    });
-    const { promptBuilder } = factoryResult;
-    cleanup = factoryResult.cleanup;
-
-    const toolEventBus = getToolEventBus();
     // Non-interactive commands must not fall back to the executor's allow-all
     // mode. The default checker denies requests that require an absent UI.
     const permissionChecker = createDefaultPermissionChecker({
@@ -85,13 +82,34 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
         cliPreset: options.approval ? policyToTrustPreset(options.approval) : undefined,
       }),
     });
-    const toolContainer = new UnifiedToolContainer({
-      cwd: process.cwd(),
-      eventBus: toolEventBus,
-      permissionChecker,
+    const runtime = new WorkspaceRuntime({
+      getMode: () => "orch",
+      getRole: () => "orchestrator",
+      getPermissionChecker: () => permissionChecker,
     });
-    toolContainer.registerBuiltins();
-    const orchestrator = getOrCreateOrchestrator({ toolContainer });
+    const workspace = await runtime.prepare(process.cwd(), { allowLspFailure: true });
+    // This single-shot command owns its prepared services without publishing global UI state.
+    cleanup = workspace.dispose;
+    if (!stopped && process.env.VELLUM_TEST_DISABLE_MCP !== "1") {
+      mcp = createCliMcpHub(process.cwd(), {
+        toolRegistry: createToolRegistry(),
+        signal: shutdown.signal,
+        toolExecutor: workspace.toolExecutor,
+        credentialManager: createOAuthCredentialAdapter(credentialManager),
+      });
+      if (mcp) {
+        try {
+          await mcp.initialize();
+        } catch (error) {
+          console.error(
+            "[MCP] Initialization failed:",
+            error instanceof Error ? error.message : String(error)
+          );
+          await mcp.dispose();
+          mcp = undefined;
+        }
+      }
+    }
 
     agentLoop = new AgentLoop({
       parallelToolExecution: "reads",
@@ -104,11 +122,12 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
       projectRoot: process.cwd(),
       interactive: false,
       permissionChecker,
-      orchestrator,
-      promptBuilder,
+      orchestrator: workspace.orchestrator,
+      promptBuilder: workspace.promptBuilder,
       getThinkingConfig: getEffectiveThinkingConfig,
-      tools: toolContainer.getProviderToolDefinitions(),
-      toolExecutor: toolContainer.getExecutor(),
+      tools: workspace.tools,
+      includeMcpTools: true,
+      toolExecutor: workspace.toolExecutor,
       enableAgentsIntegration: true,
       enableSkillsIntegration: true,
       contextManagement: { enabled: true },
@@ -144,11 +163,6 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
     agentLoop.on("error", (error) => {
       stopped = error.message;
     });
-
-    if (options.timeout !== undefined) {
-      deadline = setTimeout(onInterrupt, options.timeout);
-      deadline.unref();
-    }
 
     if (stopped) {
       agentLoop.cancel("CLI interrupted during initialization");
@@ -208,7 +222,8 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
     process.removeListener("SIGINT", onInterrupt);
     process.removeListener("SIGTERM", onInterrupt);
     await agentLoop?.cancel("CLI session closed", { closeSession: true });
-    await resetOrchestrator();
+    shutdown.abort();
+    await mcp?.dispose();
     agentLoop?.removeAllListeners();
     await cleanup?.();
     if (format !== "text") {

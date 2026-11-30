@@ -136,6 +136,7 @@ import {
   createUpgradeCommand,
   type ReleaseStatus,
 } from "./commands/update.js";
+import { getWorkspaceLspHub } from "./lsp-runtime.js";
 import { getOrchestrator } from "./orchestrator-singleton.js";
 import { getShutdownCleanup, setShutdownCleanup } from "./shutdown.js";
 import { useAgentAdapter } from "./tui/adapters/agent-adapter.js";
@@ -1258,6 +1259,7 @@ function AppContent({
   // Wire up MCP Commands Hub (Phase 40)
   // ==========================================================================
   const mcpContext = useMcp();
+  const refreshMcp = mcpContext.reinitialize;
   useEffect(() => {
     const hub = mcpContext.hub;
     if (!hub || !agentLoopProp) return;
@@ -2645,10 +2647,14 @@ function AppContent({
       }
 
       if (event === "plugins:refresh") {
-        setProjectAccess({
-          cwd: workingDirectory,
-          trusted: PathTrustManager.getInstance().isTrusted(workingDirectory),
-        });
+        void refreshMcp();
+        const trusted = PathTrustManager.getInstance().isTrusted(workingDirectory);
+        setProjectAccess({ cwd: workingDirectory, trusted });
+        const lsp = getWorkspaceLspHub();
+        if (lsp) {
+          if (!trusted) await Promise.all(lsp.getServers().map(({ id }) => lsp.stopServer(id)));
+          await lsp.reloadConfig();
+        }
         return;
       }
       if (event === "settings:open") {
@@ -2676,7 +2682,7 @@ function AppContent({
         }
       }
     },
-    [exit, addMessage, setMessages, switchToSession, workingDirectory]
+    [exit, addMessage, setMessages, switchToSession, workingDirectory, refreshMcp]
   );
 
   const contextProviderRef = useRef<DefaultContextProvider | null>(null);

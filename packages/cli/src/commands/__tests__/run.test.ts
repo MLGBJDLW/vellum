@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { AgentLoop, LLM, UnifiedToolContainer } from "@vellum/core";
+import { AgentLoop, LLM, PathTrustManager, UnifiedToolContainer } from "@vellum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createTaskPersistence } from "../../agents/task-persistence.js";
@@ -126,6 +126,71 @@ describe("headless delegated runs", () => {
       expect(cleanup).toHaveBeenCalledTimes(1);
     }
   );
+
+  it("discovers a real stdio MCP server only after the workspace is trusted", async () => {
+    vi.stubEnv("VELLUM_TEST_DISABLE_MCP", "0");
+    vi.stubEnv("HOME", join(directory, "home"));
+    vi.stubEnv("USERPROFILE", join(directory, "home"));
+    const trusted = vi.spyOn(PathTrustManager.getInstance(), "isTrusted").mockReturnValue(false);
+    await mkdir(join(directory, ".vellum"), { recursive: true });
+    const script = join(directory, "fixture.cjs");
+    const marker = join(directory, "started");
+    await writeFile(
+      script,
+      `
+      require("node:fs").writeFileSync(process.argv[2], "ready");
+      require("node:readline").createInterface({input:process.stdin}).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.id === undefined) return;
+        const result = request.method === "initialize"
+          ? {protocolVersion:request.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:"fixture",version:"1"}}
+          : request.method === "tools/list"
+            ? {tools:[{name:"echo",description:"Echo marker",inputSchema:{type:"object"}}]}
+            : {content:[{type:"text",text:"stdio reply"}]};
+        console.log(JSON.stringify({jsonrpc:"2.0",id:request.id,result}));
+      });`
+    );
+    await writeFile(
+      join(directory, ".vellum", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          fixture: { type: "stdio", command: process.execPath, args: [script, marker] },
+        },
+      })
+    );
+    let called = false;
+    const stream = vi.spyOn(LLM, "stream").mockImplementation(async function* ({ tools }) {
+      const echo = tools?.find((tool) => tool.name.endsWith("/echo"));
+      if (echo && !called) {
+        called = true;
+        yield { type: "toolCall", id: "echo", name: echo.name, input: {} };
+        yield { type: "done", stopReason: "tool_use" };
+        return;
+      }
+      yield { type: "text", content: "Ready" };
+      yield { type: "done", stopReason: "end_turn" };
+    });
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const opts = {
+      provider: "anthropic",
+      model: "test-model",
+      json: true,
+      approval: "full-auto",
+    } as const;
+    await handleRun("Hello", opts);
+    await expect(access(marker)).rejects.toThrow();
+    expect(stream.mock.lastCall?.[0].tools?.some((tool) => tool.name.startsWith("lsp_"))).toBe(
+      true
+    );
+    expect(stream.mock.lastCall?.[0].tools?.some((tool) => tool.name.startsWith("mcp:"))).toBe(
+      false
+    );
+    trusted.mockReturnValue(true);
+    await handleRun("Hello", opts);
+    await expect(access(marker)).resolves.toBeUndefined();
+    expect(called).toBe(true);
+    expect(JSON.stringify(stream.mock.lastCall?.[0].messages)).toContain("stdio reply");
+  });
 
   it("does not start a worker after SIGINT while the factory is still initializing", async () => {
     let finishFactory: ((value: { cleanup: typeof cleanup }) => void) | undefined;
