@@ -8,8 +8,8 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { createWriteStream, type WriteStream } from "node:fs";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { type BigIntStats, constants, realpathSync, type WriteStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import * as path from "node:path";
@@ -28,6 +28,8 @@ import type { ToolContext } from "../../types/tool.js";
  * Options for shell command execution.
  */
 export interface ShellOptions {
+  /** Runtime session receiving a persisted shell result. */
+  sessionId?: string;
   /** Working directory for the command */
   cwd?: string;
 
@@ -116,6 +118,14 @@ const DEFAULT_MAX_BUFFER = 10 * 1024 * 1024;
 export namespace TruncatedOutputManager {
   /** Default output directory */
   const DEFAULT_DIR = path.join(homedir(), ".vellum", "tool-output");
+  function defaultCanonicalDir(): string {
+    try {
+      return path.join(realpathSync.native(homedir()), ".vellum", "tool-output");
+    } catch {
+      return DEFAULT_DIR;
+    }
+  }
+  let canonicalDir = defaultCanonicalDir();
 
   /** Retention period for saved outputs (7 days) */
   const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -129,6 +139,7 @@ export namespace TruncatedOutputManager {
    */
   export function setOutputDir(dir: string | undefined): void {
     customDir = dir;
+    canonicalDir = dir ? path.resolve(dir) : defaultCanonicalDir();
   }
 
   /**
@@ -145,8 +156,20 @@ export namespace TruncatedOutputManager {
    */
   async function ensureDir(): Promise<string> {
     const dir = getOutputDir();
-    await fs.mkdir(dir, { recursive: true });
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    await verifiedDirectory();
     return dir;
+  }
+
+  async function verifiedDirectory(): Promise<string> {
+    const directory = path.resolve(getOutputDir());
+    const expected = customDir
+      ? path.join(await fs.realpath(path.dirname(directory)), path.basename(directory))
+      : canonicalDir;
+    if (path.relative(expected, await fs.realpath(directory)) !== "")
+      throw new Error("Invalid shell output directory");
+    canonicalDir = expected;
+    return expected;
   }
 
   /**
@@ -155,7 +178,7 @@ export namespace TruncatedOutputManager {
    */
   export async function cleanup(): Promise<void> {
     try {
-      const dir = getOutputDir();
+      const dir = await verifiedDirectory();
       const files = await fs.readdir(dir).catch(() => []);
       const now = Date.now();
 
@@ -166,7 +189,7 @@ export namespace TruncatedOutputManager {
 
         const filepath = path.join(dir, file);
         try {
-          const stat = await fs.stat(filepath);
+          const stat = await fs.lstat(filepath);
           if (now - stat.mtimeMs > RETENTION_MS) {
             await fs.unlink(filepath);
           }
@@ -190,7 +213,7 @@ export namespace TruncatedOutputManager {
     const filename = `output-${Date.now()}-${randomUUID()}.txt`;
     const filepath = path.join(dir, filename);
 
-    await fs.writeFile(filepath, content, "utf-8");
+    await fs.writeFile(filepath, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
 
     // Trigger cleanup in background (non-blocking)
     cleanup().catch(() => {});
@@ -199,10 +222,138 @@ export namespace TruncatedOutputManager {
   }
 
   /** Stream output with backpressure instead of retaining an unbounded shadow copy. */
-  export async function createCapture(): Promise<{ stream: WriteStream; filepath: string }> {
+  export async function createCapture(): Promise<{
+    stream: WriteStream;
+    filepath: string;
+    identity: string;
+  }> {
     const dir = await ensureDir();
     const filepath = path.join(dir, `output-${Date.now()}-${randomUUID()}.txt`);
-    return { stream: createWriteStream(filepath, { flags: "wx" }), filepath };
+    const file = await fs.open(filepath, "wx", 0o600);
+    try {
+      const identity = fileIdentity(await file.stat({ bigint: true }));
+      return { stream: file.createWriteStream(), filepath, identity };
+    } catch (error) {
+      await file.close();
+      await fs.unlink(filepath).catch(() => {});
+      throw error;
+    }
+  }
+
+  function fileIdentity(stat: BigIntStats): string {
+    return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+  }
+
+  async function captureKey(directory: string, create = false): Promise<Buffer> {
+    const keyDir = path.join(directory, ".ownership");
+    const keyPath = path.join(keyDir, "key");
+    if (
+      create &&
+      !(await fs.lstat(keyDir).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      }))
+    ) {
+      // Rename a populated directory so concurrent processes never observe a partial key.
+      const temporary = await fs.mkdtemp(path.join(directory, ".ownership-"));
+      const temporaryKey = path.join(temporary, "key");
+      try {
+        await fs.writeFile(temporaryKey, randomBytes(32), { flag: "wx", mode: 0o600 });
+        try {
+          await fs.rename(temporary, keyDir);
+        } catch (error) {
+          if (!(await fs.lstat(keyDir)).isDirectory()) throw error;
+        }
+      } finally {
+        await fs.unlink(temporaryKey).catch(() => {});
+        await fs.rmdir(temporary).catch(() => {});
+      }
+    }
+    if (!(await fs.lstat(keyDir)).isDirectory())
+      throw new Error("Invalid shell output key directory");
+    const { file, stat } = await openRegular(keyPath);
+    try {
+      if (stat.size !== 32n) throw new Error("Invalid shell output key");
+      return await file.readFile();
+    } finally {
+      await file.close();
+    }
+  }
+
+  function signature(key: Buffer, sessionId: string, name: string, stat: BigIntStats): string {
+    return createHmac("sha256", key)
+      .update(
+        JSON.stringify([
+          sessionId,
+          name,
+          fileIdentity(stat),
+          String(stat.size),
+          String(stat.mtimeNs),
+        ])
+      )
+      .digest("hex");
+  }
+
+  /** Authenticate the finished capture for this session without a per-file index. */
+  export async function registerCapture(
+    filepath: string,
+    identity: string,
+    sessionId: string
+  ): Promise<string> {
+    const stat = await fs.lstat(filepath, { bigint: true });
+    if (!stat.isFile() || stat.nlink !== 1n || fileIdentity(stat) !== identity)
+      throw new Error("Shell output changed");
+    const directory = path.dirname(filepath);
+    const name = path.basename(filepath, ".txt");
+    const tag = signature(await captureKey(directory, true), sessionId, name, stat);
+    const finalPath = path.join(directory, `${name}-${tag}.txt`);
+    await fs.rename(filepath, finalPath);
+    return finalPath;
+  }
+
+  /** Reserve the capture directory even when the workspace includes the user's home directory. */
+  export function contains(filepath: string): boolean {
+    return [getOutputDir(), canonicalDir].some((directory) => {
+      const relative = path.relative(directory, filepath);
+      return (
+        relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+      );
+    });
+  }
+
+  async function openRegular(filepath: string) {
+    const before = await fs.lstat(filepath, { bigint: true });
+    if (!before.isFile() || before.nlink !== 1n) throw new Error("Invalid shell output");
+    const file = await fs.open(filepath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const stat = await file.stat({ bigint: true });
+      if (!stat.isFile() || stat.nlink !== 1n || fileIdentity(stat) !== fileIdentity(before))
+        throw new Error("Shell output changed");
+      return { file, stat };
+    } catch (error) {
+      await file.close();
+      throw error;
+    }
+  }
+
+  /** Return a verified open handle. Callers never reopen the authorized pathname. */
+  export async function openCapture(filepath: string, sessionId: string): Promise<fs.FileHandle> {
+    const directory = path.resolve(getOutputDir());
+    const name = path.basename(filepath);
+    const match = /^(output-\d+-[0-9a-f-]{36})-([0-9a-f]{64})\.txt$/.exec(name);
+    if (!sessionId || !match?.[1] || path.relative(directory, filepath) !== name) {
+      throw new Error("Invalid shell output");
+    }
+    const expectedDirectory = await verifiedDirectory();
+    const { file, stat } = await openRegular(path.join(expectedDirectory, name));
+    try {
+      const tag = signature(await captureKey(expectedDirectory), sessionId, match[1], stat);
+      if (tag !== match[2]) throw new Error("Shell output unavailable to this session");
+      return file;
+    } catch (error) {
+      await file.close();
+      throw error;
+    }
   }
 }
 
@@ -522,7 +673,11 @@ export async function executeShell(
         if (truncated) {
           const bufferMB = maxBuffer / (1024 * 1024);
           const pathInfo = savedPath ? ` Full output saved to: ${savedPath}.` : "";
-          const warning = `\n[WARNING: Output truncated. Buffer limit is ${bufferMB}MB. ${totalDroppedBytes} bytes dropped.${pathInfo} Use 'cat' or 'grep' to view.]`;
+          const paging =
+            savedPath && options.sessionId
+              ? " Use read_file with startLine/endLine to page through it."
+              : "";
+          const warning = `\n[WARNING: Output truncated. Buffer limit is ${bufferMB}MB. ${totalDroppedBytes} bytes dropped.${pathInfo}${paging}]`;
           stdout += warning;
         }
 
@@ -542,7 +697,18 @@ export async function executeShell(
 
       capture?.stream.end();
       void Promise.all([captureFinished, termination]).then(async () => {
-        const savedPath = truncated && !captureFailed ? capture?.filepath : undefined;
+        let savedPath = truncated && !captureFailed ? capture?.filepath : undefined;
+        if (savedPath && capture && options.sessionId) {
+          try {
+            savedPath = await TruncatedOutputManager.registerCapture(
+              savedPath,
+              capture.identity,
+              options.sessionId
+            );
+          } catch {
+            savedPath = undefined;
+          }
+        }
         if (capture && !savedPath) await fs.unlink(capture.filepath).catch(() => {});
         finalizeResult(savedPath);
         if (savedPath) void TruncatedOutputManager.cleanup();

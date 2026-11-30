@@ -8,11 +8,13 @@
  */
 
 import { createReadStream } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { type FileHandle, readFile, stat } from "node:fs/promises";
+import { resolve } from "node:path";
 import { z } from "zod";
 
 import { defineTool, fail, ok } from "../types/index.js";
 import { validatePath } from "./utils/index.js";
+import { TruncatedOutputManager } from "./utils/shell-helpers.js";
 
 /**
  * Maximum file size allowed for reading (500KB).
@@ -42,13 +44,9 @@ type FileSizeCheckResult = { ok: true; warning?: string } | { ok: false; error: 
  * Returns an error if file exceeds MAX_FILE_SIZE_BYTES,
  * or a warning if file exceeds WARNING_FILE_SIZE_BYTES.
  *
- * @param filePath - The resolved file path to check
- * @returns Promise with check result
+ * @param fileSizeBytes - Size from the validated file or open capture handle
  */
-async function checkFileSize(filePath: string): Promise<FileSizeCheckResult> {
-  const fileStats = await stat(filePath);
-  const fileSizeBytes = fileStats.size;
-
+function checkFileSize(fileSizeBytes: number): FileSizeCheckResult {
   if (fileSizeBytes > MAX_FILE_SIZE_BYTES) {
     return {
       ok: false,
@@ -67,11 +65,20 @@ async function checkFileSize(filePath: string): Promise<FileSizeCheckResult> {
 }
 
 /** Count LF delimiters while retaining at most one bounded requested page. */
-async function readLargeRange(path: string, start: number, end: number, signal: AbortSignal) {
+async function readLargeRange(
+  path: string,
+  start: number,
+  end: number,
+  signal: AbortSignal,
+  file?: FileHandle
+) {
   const chunks: Buffer[] = [];
   let line = 1;
   let bytes = 0;
-  for await (const part of createReadStream(path, { signal })) {
+  const stream = file
+    ? file.createReadStream({ signal, autoClose: false })
+    : createReadStream(path, { signal });
+  for await (const part of stream) {
     const chunk = part as Buffer;
     let pos = 0;
     while (pos < chunk.length) {
@@ -147,7 +154,7 @@ type ParsedLineRange = { ok: true; start: number; end: number } | { ok: false; e
  */
 function parseLineRange(range: string): ParsedLineRange {
   const match = range.match(/^(\d+)-(\d+)$/);
-  if (!match || !match[1] || !match[2]) {
+  if (!match?.[1] || !match[2]) {
     return {
       ok: false,
       error: `Invalid line range format: "${range}". Use format like "100-250" (start-end).`,
@@ -263,15 +270,27 @@ export const readFileTool = defineTool({
 
     // Validate path security
     const pathResult = validatePath(input.path, ctx.workingDir);
-    if (!pathResult.valid) {
+    const requested = resolve(ctx.workingDir, input.path);
+    const shellOutput =
+      TruncatedOutputManager.contains(requested) ||
+      (pathResult.valid && TruncatedOutputManager.contains(pathResult.sanitizedPath));
+    if (!shellOutput && !pathResult.valid) {
       return fail(pathResult.error ?? "Path traversal not allowed");
     }
 
-    const resolvedPath = pathResult.sanitizedPath;
+    const resolvedPath = shellOutput ? requested : pathResult.sanitizedPath;
+    let file: FileHandle | undefined;
 
     try {
       // Check file size before reading (T076 - prevent context overflow)
-      const sizeCheck = await checkFileSize(resolvedPath);
+      if (shellOutput) {
+        try {
+          file = await TruncatedOutputManager.openCapture(requested, ctx.sessionId);
+        } catch {
+          return fail("Shell output is unavailable for this session.");
+        }
+      }
+      const sizeCheck = checkFileSize((await (file ? file.stat() : stat(resolvedPath))).size);
       // Determine effective start/end (lineRange takes precedence)
       let effectiveStart = input.startLine;
       let effectiveEnd = input.endLine;
@@ -296,12 +315,14 @@ export const readFileTool = defineTool({
           resolvedPath,
           effectiveStart,
           effectiveEnd,
-          ctx.abortSignal
+          ctx.abortSignal,
+          file
         );
         totalLines = range.totalLines;
         selectedContent = range.content;
       } else {
-        const lines = (await readFile(resolvedPath, "utf8")).split("\n");
+        const text = file ? await file.readFile("utf8") : await readFile(resolvedPath, "utf8");
+        const lines = text.split("\n");
         totalLines = lines.length;
         selectedContent = lines.slice((effectiveStart ?? 1) - 1, effectiveEnd).join("\n");
       }
@@ -346,6 +367,8 @@ export const readFileTool = defineTool({
         return fail(`Failed to read file: ${error.message}`);
       }
       return fail("Unknown error occurred while reading file");
+    } finally {
+      await file?.close();
     }
   },
 

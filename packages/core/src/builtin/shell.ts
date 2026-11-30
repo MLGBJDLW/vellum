@@ -114,6 +114,7 @@ export const shellTool = defineTool({
     try {
       const sandboxOptions = getSandboxOptions(ctx);
       const result: ShellResult = await executeShell(input.command, {
+        sessionId: ctx.sessionId,
         cwd: workingDir,
         timeout: input.timeout,
         abortSignal: ctx.abortSignal,

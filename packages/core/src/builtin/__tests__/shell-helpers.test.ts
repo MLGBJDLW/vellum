@@ -4,11 +4,12 @@
  * Tests for shell-helpers utility functions, specifically output truncation.
  */
 
-import { readFile, unlink } from "node:fs/promises";
-import { platform } from "node:os";
-import { win32 } from "node:path";
+import { copyFile, link, mkdir, mkdtemp, readFile, rm, symlink, unlink } from "node:fs/promises";
+import { platform, tmpdir } from "node:os";
+import { basename, join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
-import { detectShell, executeShell } from "../utils/shell-helpers.js";
+import { readFileTool } from "../read-file.js";
+import { detectShell, executeShell, TruncatedOutputManager } from "../utils/shell-helpers.js";
 
 describe("shell-helpers", () => {
   describe("detectShell", () => {
@@ -23,6 +24,61 @@ describe("shell-helpers", () => {
   describe("executeShell - output truncation", () => {
     // Use a small buffer (1KB) to test truncation
     const SMALL_BUFFER = 1024;
+
+    it("pages only the original output of the producing session, including after reopening", async () => {
+      const root = await mkdtemp(join(tmpdir(), "vellum-shell-page-"));
+      const work = join(root, "workspace");
+      const output = join(root, "outputs");
+      await mkdir(work);
+      TruncatedOutputManager.setOutputDir(output);
+      const read = (path: string, sessionId: string, workingDir = work) =>
+        readFileTool.execute(
+          { path, startLine: 701, endLine: 702 },
+          {
+            sessionId,
+            workingDir,
+            messageId: "read",
+            callId: "page",
+            abortSignal: AbortSignal.timeout(10000),
+            checkPermission: async () => true,
+          }
+        );
+      try {
+        const script = 'for(let i=0;i<1000;i++)console.log(i.toString()+ ".".repeat(600))';
+        const windows = platform() === "win32";
+        const node = process.execPath.replace(/'/g, windows ? "''" : "'\\''");
+        const result = await executeShell(`${windows ? "& " : ""}'${node}' -e '${script}'`, {
+          cwd: work,
+          sessionId: "owner",
+          maxBuffer: SMALL_BUFFER,
+          timeout: 10000,
+        });
+        expect(result.stdout).toContain("Use read_file");
+        const file = result.savedOutputPath;
+        if (!file) throw new Error("Expected saved shell output");
+        const page = await read(file, "owner");
+        expect(page).toMatchObject({
+          success: true,
+          output: { nextStartLine: 703, content: expect.stringContaining("698.") },
+        });
+        expect(await read(file, "another", root)).toMatchObject({ success: false });
+        const copy = join(output, basename(file).replace(/^output-\d+/, "output-1"));
+        await copyFile(file, copy);
+        expect(await read(copy, "owner")).toMatchObject({ success: false });
+        expect(await read(join(output, ".ownership", "key"), "owner", root)).toMatchObject({
+          success: false,
+        });
+        const alias = join(work, "linked-output");
+        await symlink(output, alias, windows ? "junction" : "dir");
+        expect(await read(join(alias, basename(file)), "owner")).toMatchObject({ success: false });
+        await unlink(file);
+        await link(copy, file);
+        expect(await read(file, "owner")).toMatchObject({ success: false });
+      } finally {
+        TruncatedOutputManager.setOutputDir(undefined);
+        await rm(root, { recursive: true, force: true });
+      }
+    }, 20000);
 
     it("should return truncated=false when output is within buffer limit", async () => {
       // Generate small output that fits in buffer
