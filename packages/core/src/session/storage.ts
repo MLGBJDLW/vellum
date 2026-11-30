@@ -11,7 +11,7 @@
  * @module @vellum/core/session/storage
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -46,6 +46,8 @@ export enum StorageErrorType {
   SERIALIZATION = "serialization",
   /** Session does not exist in storage */
   SESSION_NOT_FOUND = "session_not_found",
+  /** Another writer changed or removed the session since it was loaded. */
+  CONFLICT = "conflict",
   /** Invalid file path format or characters */
   INVALID_PATH = "invalid_path",
 }
@@ -314,7 +316,15 @@ interface SessionIndexData {
 // Serialize callers in this process in arrival order. The directory lock
 // covers independent CLI processes and expires after a crashed owner.
 const pendingWrites = new Map<string, Promise<unknown>>();
-const indexMetadataSchema = SessionMetadataSchema.passthrough();
+// Immutable session updates copy this symbol. JSON exports and persisted history omit it.
+const revisionKey = Symbol("sessionStorageRevision");
+type StoredSession = Session & {
+  [revisionKey]?: { directory: string; id: string; digest: string };
+};
+
+function contentDigest(content: string | Buffer): string {
+  return createHash("sha256").update(content).digest("hex");
+}
 
 async function atomicWrite(file: string, content: string | Buffer): Promise<void> {
   const temporary = `${file}.${randomUUID()}.tmp`;
@@ -471,7 +481,7 @@ export class StorageManager {
     const index = new Map<string, SessionMetadata>();
     const preservedEntries = new Map<string, unknown>();
     for (const [id, metadata] of Object.entries(parsed)) {
-      const result = indexMetadataSchema.safeParse(metadata);
+      const result = SessionMetadataSchema.safeParse(metadata);
       if (result.success) {
         index.set(id, result.data);
       } else {
@@ -634,12 +644,31 @@ export class StorageManager {
     return this.mutate(() => this.saveLocked(session));
   }
 
-  private async saveLocked(session: Session): Promise<void> {
+  private async saveLocked(session: StoredSession): Promise<void> {
     const sessionId = session.metadata.id;
     const extension = this.config.compressionEnabled ? ".json.gz" : ".json";
     const filePath = path.join(this.config.basePath, `${sessionId}${extension}`);
 
     try {
+      const directory = path.resolve(this.config.basePath);
+      const revision = session[revisionKey];
+      const sameHistory = revision?.directory === directory && revision.id === sessionId;
+      if (sameHistory) {
+        let current: string | undefined;
+        try {
+          current = contentDigest((await this.readSessionFile(sessionId)).content);
+        } catch (err) {
+          if (!(err instanceof StorageError && err.type === StorageErrorType.SESSION_NOT_FOUND))
+            throw err;
+        }
+        if (current !== revision.digest) {
+          throw new StorageError(
+            `Session ${sessionId} changed or was removed since it was loaded. Reload the latest session or save your edits as a new session.`,
+            StorageErrorType.CONFLICT,
+            { sessionId }
+          );
+        }
+      }
       // Serialize session to JSON
       let content: string;
       try {
@@ -673,6 +702,10 @@ export class StorageManager {
         await fs.rm(path.join(this.config.basePath, `${sessionId}${oldExtension}`), {
           force: true,
         });
+        const digest = contentDigest(data);
+        if (sameHistory) revision.digest = digest;
+        else if (Object.isExtensible(session))
+          session[revisionKey] = { directory, id: sessionId, digest };
       } catch (err) {
         throw StorageError.io(
           `Failed to write session file: ${sessionId}`,
@@ -723,7 +756,13 @@ export class StorageManager {
     const jsonContent = await this.decompressIfNeeded(content, isCompressed, sessionId, filePath);
 
     // Parse and validate
-    return this.parseAndValidateSession(jsonContent, sessionId);
+    const session: StoredSession = this.parseAndValidateSession(jsonContent, sessionId);
+    session[revisionKey] = {
+      directory: path.resolve(this.config.basePath),
+      id: sessionId,
+      digest: contentDigest(content),
+    };
+    return session;
   }
 
   /**

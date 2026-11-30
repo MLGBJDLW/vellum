@@ -223,6 +223,7 @@ export class CompactionService {
     const newTokenCount = this.estimateTokenCount(newMessages);
 
     const newSession: Session = {
+      ...session,
       metadata: {
         ...session.metadata,
         tokenCount: newTokenCount,
@@ -284,6 +285,7 @@ export class CompactionService {
     const newTokenCount = this.estimateTokenCount(newMessages);
 
     const newSession: Session = {
+      ...session,
       metadata: {
         ...session.metadata,
         tokenCount: newTokenCount,
@@ -640,6 +642,7 @@ Keep the summary under 200 words.`;
    */
   private cloneSession(session: Session): Session {
     return {
+      ...session,
       metadata: { ...session.metadata },
       messages: session.messages.map((msg) => ({
         ...msg,

@@ -29,7 +29,7 @@ import {
  * Checkpoint with a guaranteed snapshot hash.
  * Extends SessionCheckpoint but makes snapshotHash required.
  */
-export interface CheckpointWithSnapshot extends Omit<SessionCheckpoint, "snapshotHash"> {
+export interface CheckpointWithSnapshot extends SessionCheckpoint {
   /** Git snapshot hash for workspace state (required) */
   snapshotHash: string;
 }

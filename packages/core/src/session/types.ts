@@ -58,7 +58,7 @@ export type SessionMode = z.infer<typeof SessionModeSchema>;
  * Contains all the descriptive and tracking information about a session
  * without the actual message content.
  */
-export const SessionMetadataSchema = z.object({
+export const SessionMetadataSchema = z.looseObject({
   /** Unique session identifier (UUID) */
   id: z.string().uuid(),
   /** Human-readable session title */
@@ -98,7 +98,7 @@ export type SessionMetadata = z.infer<typeof SessionMetadataSchema>;
  * for rollback or branching. May include a git snapshot hash
  * for full workspace state restoration.
  */
-export const SessionCheckpointSchema = z.object({
+export const SessionCheckpointSchema = z.looseObject({
   /** Unique checkpoint identifier */
   id: z.string(),
   /** Parent session identifier */
@@ -125,7 +125,7 @@ export type SessionCheckpoint = z.infer<typeof SessionCheckpointSchema>;
  * Contains all session information including metadata, messages,
  * and checkpoints for full session state management.
  */
-export const SessionSchema = z.object({
+export const SessionSchema = z.looseObject({
   /** Session metadata */
   metadata: SessionMetadataSchema,
   /** Array of session messages */
