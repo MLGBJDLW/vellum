@@ -12,9 +12,10 @@ import { z } from "zod";
 import { CONFIG_DEFAULTS } from "../config/defaults.js";
 import { CloudMetadataError, PrivateIPError, UnsafeRedirectError } from "../errors/web.js";
 import { defineTool, fail, ok } from "../types/index.js";
-import type { ToolResult } from "../types/tool.js";
-import { createCacheKey, ResponseCache } from "./cache/response-cache.js";
+import type { ToolContext, ToolResult } from "../types/tool.js";
+import { ResponseCache } from "./cache/response-cache.js";
 import { isCloudMetadata, validateUrlWithDNS } from "./security/url-validator.js";
+import { readBoundedBody } from "./web/http.js";
 
 /** Default timeout for HTTP requests (30 seconds) */
 const DEFAULT_TIMEOUT = CONFIG_DEFAULTS.timeouts.webFetch;
@@ -77,6 +78,68 @@ export interface WebFetchOutput {
     /** Total duration in milliseconds */
     duration: number;
   };
+}
+
+async function fetchWithValidatedRedirects(
+  input: WebFetchParams,
+  ctx: ToolContext,
+  signal: AbortSignal
+) {
+  let url = input.url;
+  let method = input.method ?? "GET";
+  let body = input.body;
+  let headers = input.headers;
+  for (let hop = 0; ; hop++) {
+    signal.throwIfAborted();
+    const response = await fetchWithPool(url, {
+      method,
+      headers,
+      body,
+      signal,
+      redirect: "manual",
+    });
+    const location = response.headers.get("location");
+    if (![301, 302, 303, 307, 308].includes(response.status) || !location) return response;
+    void response.body?.cancel().catch(() => {});
+    if (hop >= 10) throw new Error("Too many HTTP redirects");
+    const next = new URL(location, url);
+    if (
+      !["https:", "http:"].includes(next.protocol) ||
+      next.username ||
+      next.password ||
+      isCloudMetadata(next.href).isMetadata ||
+      !(await validateUrlWithDNS(next.href)).valid
+    ) {
+      throw new UnsafeRedirectError(url, next.href, "destination is unavailable");
+    }
+    if (
+      response.status === 303 ||
+      ((response.status === 301 || response.status === 302) && method === "POST")
+    ) {
+      method = "GET";
+      body = undefined;
+      headers =
+        headers &&
+        Object.fromEntries(
+          Object.entries(headers).filter(
+            ([key]) =>
+              !["content-type", "content-length", "content-encoding", "transfer-encoding"].includes(
+                key.toLowerCase()
+              )
+          )
+        );
+    }
+    if (new URL(url).origin !== next.origin) {
+      if (body !== undefined)
+        throw new UnsafeRedirectError(url, next.href, "cross-origin body forwarding");
+      headers = undefined;
+    }
+    if (
+      !(await ctx.checkPermission(method === "GET" ? "network:read" : "network:write", next.href))
+    )
+      throw new Error("Permission denied for redirect destination");
+    url = next.href;
+  }
 }
 
 /**
@@ -211,8 +274,11 @@ export const webFetchTool = defineTool({
     }
 
     // Check cache for GET requests
-    if (method === "GET") {
-      const cacheKey = createCacheKey(input.url);
+    const cacheKey =
+      method === "GET" && !Object.keys(input.headers ?? {}).length
+        ? JSON.stringify([ctx.sessionId, input.url])
+        : undefined;
+    if (cacheKey) {
       const cached = responseCache.get(cacheKey);
       if (cached) {
         return ok({
@@ -239,35 +305,22 @@ export const webFetchTool = defineTool({
     const startTime = Date.now();
 
     try {
-      const response = await fetchWithPool(input.url, {
-        method,
-        headers: input.headers,
-        body: input.body,
-        signal: timeoutController.signal,
-      });
-
-      // Validate redirected URL for SSRF protection
-      if (response.redirected) {
-        const redirectUrl = response.url;
-        const redirectCloud = isCloudMetadata(redirectUrl);
-        if (redirectCloud.isMetadata) {
-          throw new UnsafeRedirectError(input.url, redirectUrl, "redirects to cloud metadata");
-        }
-        const redirectValidation = await validateUrlWithDNS(redirectUrl);
-        if (!redirectValidation.valid) {
-          throw new UnsafeRedirectError(input.url, redirectUrl, "redirects to private IP");
-        }
-      }
+      const response = await fetchWithValidatedRedirects(input, ctx, timeoutController.signal);
 
       // Check content length before reading body
       const sizeError = checkContentLength(response);
-      if (sizeError) return sizeError;
+      if (sizeError) {
+        void response.body?.cancel().catch(() => {});
+        return sizeError;
+      }
 
       // Read response body as text
-      const body = await response.text();
+      const body = response.body
+        ? await readBoundedBody(response, MAX_RESPONSE_SIZE, timeoutController.signal)
+        : await response.text();
 
       // Check actual body size
-      if (body.length > MAX_RESPONSE_SIZE) {
+      if (Buffer.byteLength(body) > MAX_RESPONSE_SIZE) {
         return fail(
           `Response body too large (${body.length} bytes exceeds ${MAX_RESPONSE_SIZE} byte limit)`
         );
@@ -277,10 +330,9 @@ export const webFetchTool = defineTool({
       const responseHeaders = extractResponseHeaders(response);
 
       // Cache successful GET responses
-      if (method === "GET" && response.ok) {
+      if (cacheKey && response.ok && response.status === 200) {
         const cacheControl = response.headers.get("cache-control")?.toLowerCase() ?? "";
         if (!cacheControl.includes("no-store") && !cacheControl.includes("private")) {
-          const cacheKey = createCacheKey(input.url);
           const contentType = response.headers.get("content-type") ?? "text/plain";
           responseCache.set(cacheKey, {
             body,

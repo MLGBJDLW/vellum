@@ -11,7 +11,7 @@ import { browserTool, cleanupBrowser } from "../browser.js";
 // Mock playwright module
 vi.mock("playwright", () => {
   return {
-    default: null, // Force playwright to be "not installed" by default
+    chromium: undefined, // Model an unavailable Playwright backend
   };
 });
 
