@@ -34,6 +34,7 @@ vi.mock("simple-git", () => {
 
 vi.mock("node:fs", () => ({
   existsSync: vi.fn().mockReturnValue(true),
+  statSync: vi.fn(() => ({ isFile: () => false })),
 }));
 
 // =============================================================================
@@ -376,11 +377,12 @@ describe("GitOperations", () => {
       await ops.diffNames(hash);
 
       expect(mockGit.raw).toHaveBeenCalledWith([
-        "diff-tree",
-        "--no-commit-id",
+        "diff",
+        "--cached",
         "--name-status",
-        "-r",
+        "-M",
         hash,
+        "--",
       ]);
     });
   });

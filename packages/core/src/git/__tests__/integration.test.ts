@@ -193,20 +193,21 @@ describe("GitSnapshotService Integration", { timeout: 60000 }, () => {
   // ===========================================================================
   // T034.2: patch() - Detect changes since snapshot
   //
-  // NOTE: The current implementation uses `git diff-tree <tree>` which requires
-  // a commit to show changes (comparing to parent). For tree objects created by
-  // write-tree, this doesn't work as expected. The `diffNames` operation would
-  // need to use `git diff-index <tree>` instead to compare tree to index.
-  //
-  // The `diff()` method works correctly because it uses `git diff <tree>` which
-  // compares tree to working directory. For change detection, use `diff()` instead
-  // of `patch()` when working with tree objects.
-  //
-  // These tests verify the current behavior for documentation purposes.
-  // ===========================================================================
+  it("preserves the developer's index during checkpoint and restore", async () => {
+    await createFile(tempDir, "README.md", "staged\n");
+    await git.add("README.md");
+    const before = await fs.readFile(path.join(tempDir, ".git", "index"));
+    await createFile(tempDir, "README.md", "working copy\n");
+    const snapshot = await service.track();
+    if (!snapshot.ok || !snapshot.value) throw new Error("Missing checkpoint");
+    await createFile(tempDir, "README.md", "later\n");
+    expect((await service.restore(snapshot.value)).ok).toBe(true);
+    expect(await readFile(tempDir, "README.md")).toBe("working copy\n");
+    expect(await fs.readFile(path.join(tempDir, ".git", "index"))).toEqual(before);
+  });
 
   describe("patch()", () => {
-    it("should return empty array for tree objects (current limitation)", async () => {
+    it("compares a snapshot tree with the latest private index", async () => {
       // Create initial file and snapshot
       await createFile(tempDir, "original.txt", "original\n");
       const trackResult = await service.track();
@@ -217,14 +218,12 @@ describe("GitSnapshotService Integration", { timeout: 60000 }, () => {
       await createFile(tempDir, "new-file.txt", "new content\n");
       await service.track();
 
-      // patch() with diff-tree on a tree object returns empty
-      // because tree objects don't have parents to compare against
       const patchResult = await service.patch(snapshotHash);
       expect(patchResult.ok).toBe(true);
       if (patchResult.ok) {
-        // Current limitation: diff-tree on tree objects returns empty
-        // This documents the current behavior, not the ideal behavior
-        expect(patchResult.value.files).toHaveLength(0);
+        expect(patchResult.value.files).toContainEqual(
+          expect.objectContaining({ path: "new-file.txt", type: "added" })
+        );
       }
     });
 
@@ -332,7 +331,7 @@ describe("GitSnapshotService Integration", { timeout: 60000 }, () => {
 
       // Add new file and stage it
       await createFile(tempDir, "new.txt", "new content\n");
-      await git.add("new.txt");
+      await operations.stageAll();
 
       // Get diff comparing tree to index (where the staged new file is)
       // Note: git diff <tree> compares to working dir, but staged files show

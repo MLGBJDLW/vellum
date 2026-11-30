@@ -8,6 +8,7 @@
  * @module git/operations
  */
 
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { type SimpleGit, type SimpleGitOptions, simpleGit } from "simple-git";
@@ -71,18 +72,29 @@ export class GitOperations {
   constructor(workDir: string) {
     this.workDir = path.resolve(workDir);
 
-    // Validate that .git directory exists
-    const gitDir = path.join(this.workDir, ".git");
-    if (!fs.existsSync(gitDir)) {
-      throw gitNotInitializedError(this.workDir);
+    // Keep subtree snapshots rooted at the requested workspace. Linked worktrees
+    // point to their own administrative directory through a .git file.
+    let root = this.workDir;
+    while (!fs.existsSync(path.join(root, ".git"))) {
+      const parent = path.dirname(root);
+      if (parent === root) throw gitNotInitializedError(this.workDir);
+      root = parent;
+    }
+    let gitDir = path.join(root, ".git");
+    if (fs.statSync(gitDir).isFile()) {
+      const pointer = fs
+        .readFileSync(gitDir, "utf8")
+        .trim()
+        .match(/^gitdir: (.+)$/);
+      if (!pointer?.[1]) throw gitNotInitializedError(this.workDir);
+      gitDir = path.resolve(root, pointer[1]);
     }
 
-    // Get sanitized environment
     const env = getSanitizedEnv();
-
-    // Set GIT_DIR and GIT_WORK_TREE explicitly
     env.GIT_DIR = gitDir;
     env.GIT_WORK_TREE = this.workDir;
+    const scope = createHash("sha256").update(path.relative(root, this.workDir)).digest("hex");
+    env.GIT_INDEX_FILE = path.join(gitDir, `vellum-index-${scope}`);
 
     // Get no-GPG flags for config
     const gpgFlags = getNoGpgFlags();
@@ -256,13 +268,7 @@ export class GitOperations {
    */
   async diffNames(hash: string): Promise<Result<DiffNameEntry[], VellumError>> {
     try {
-      const result = await this.git.raw([
-        "diff-tree",
-        "--no-commit-id",
-        "--name-status",
-        "-r",
-        hash,
-      ]);
+      const result = await this.git.raw(["diff", "--cached", "--name-status", "-M", hash, "--"]);
 
       const entries: DiffNameEntry[] = [];
       const lines = result.trim().split("\n").filter(Boolean);
