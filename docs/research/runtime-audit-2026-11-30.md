@@ -15,7 +15,7 @@ This review used commit `780fbf9` and the November 30 project audit. The followi
 | Evaluation and headless runs | Piped input, machine-readable results and explicit approvals use the CLI run path. Eval launches a headless process in its trial workspace, captures actual stdout and usage, includes its sample tasks and distinguishes a mock run. Host test commands require an explicit opt-in. |
 | Search, memory and web | Glob limits apply to matches. Ranked lexical search considers later files, handles regex punctuation in literal phrases and honors project exclusions. Large files can be read using line ranges. Existing memory keys can be browsed and filtered. Each browser session has a separate page. HTTP redirects are checked before following them. |
 | Storage and workers | Session writers lock a fresh on-disk index before updating it, preserve unknown records, and publish through private temporary files. File logs redact sensitive fields and limit failed-write accumulation. The decomposer selects registered workers and represents independent follow-up tasks separately. |
-| Build and release | The old always-false CI preflight job was removed. The release gate still requires lint, typechecking and the six existing OS/Node test jobs on the exact main commit. The CLI changeset and release notes are in English. |
+| Build and release | pnpm builds at most two independent packages at once and retains dependency ordering. The old always-false CI preflight job was removed. The release gate still requires lint, typechecking and the six existing OS/Node test jobs on the exact main commit. The CLI changeset and release notes are in English. |
 
 ## Implementation references
 
