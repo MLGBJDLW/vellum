@@ -172,6 +172,7 @@ import { OnboardingWizard } from "./tui/components/OnboardingWizard.js";
 import { PhaseProgressIndicator } from "./tui/components/PhaseProgressIndicator.js";
 import { AdaptiveLayout } from "./tui/components/ScreenReaderLayout.js";
 import { type SettingCategory, SettingsPanel } from "./tui/components/SettingsPanel.js";
+import { SidebarFrame } from "./tui/components/Sidebar/SidebarFrame.js";
 import {
   SIDEBAR_PANELS,
   SidebarHeader,
@@ -4486,24 +4487,27 @@ function renderSidebarContent({
 
   return (
     <MouseInteractionScope enabled={mouseEnabled} onActivate={onActivate}>
-      <Box flexDirection="column" height="100%">
-        <SidebarHeader
-          panel={sidebarContent}
-          isFocused={isFocused}
-          mouseEnabled={mouseEnabled}
-          onSelectPanel={onSelectPanel}
-          onClose={onClose}
-        />
-        <Box flexGrow={1} minHeight={0} overflow="hidden">
-          {panelContent}
-        </Box>
-        <SystemStatusPanel
-          context={context}
-          compact={panelHeight < 14}
-          persistence={persistence}
-          snapshotCount={snapshots.snapshots.length}
-        />
-      </Box>
+      <SidebarFrame
+        header={
+          <SidebarHeader
+            panel={sidebarContent}
+            isFocused={isFocused}
+            mouseEnabled={mouseEnabled}
+            onSelectPanel={onSelectPanel}
+            onClose={onClose}
+          />
+        }
+        status={
+          <SystemStatusPanel
+            context={context}
+            compact={panelHeight < 14}
+            persistence={persistence}
+            snapshotCount={snapshots.snapshots.length}
+          />
+        }
+      >
+        {panelContent}
+      </SidebarFrame>
     </MouseInteractionScope>
   );
 }
