@@ -26,6 +26,7 @@ import {
   executeShell,
   getTextContent,
   loadSessionTodos,
+  PathTrustManager,
   ProjectMemoryService,
   registerAllBuiltinTools,
   registerGitTools,
@@ -626,11 +627,19 @@ function createCommandRegistry(): CommandRegistry {
  * @param registry - Command registry to register commands into
  * @param pluginResult - Result from plugin initialization
  */
+interface PluginPromptScope {
+  cwd: string;
+  sessionId: string;
+  active: () => boolean;
+  allowedTools?: string[];
+}
+
 function registerPluginCommands(
   registry: CommandRegistry,
-  pluginResult: PluginInitResult
+  pluginResult: PluginInitResult,
+  submit: (prompt: string, allowedTools?: string[]) => Promise<void>
 ): () => void {
-  const commands = getPluginCommands(pluginResult.manager);
+  const commands = getPluginCommands(pluginResult.manager, submit);
   const removals: Array<() => void> = [];
   for (const cmd of commands) {
     try {
@@ -2504,6 +2513,17 @@ function AppContent({
   // Plugin initialization state
   // Note: pluginResult can be used for status display (plugin count, errors)
   // Note: pluginsLoading can be used for loading indicator
+  const [projectAccess, setProjectAccess] = useState<{ cwd: string; trusted: boolean }>();
+  const projectTrusted = useMemo(
+    () =>
+      projectAccess?.cwd === workingDirectory
+        ? projectAccess.trusted
+        : PathTrustManager.getInstance().isTrusted(workingDirectory),
+    [projectAccess, workingDirectory]
+  );
+  const pluginSubmit = useRef<
+    ((text: string, plugin: PluginPromptScope) => Promise<void>) | undefined
+  >(undefined);
   const [_pluginResult, setPluginResult] = useState<PluginInitResult | null>(null);
   const [_pluginsLoading, setPluginsLoading] = useState(true);
 
@@ -2517,9 +2537,10 @@ function AppContent({
     const loadPlugins = async () => {
       try {
         const result = await initializePlugins({
+          includeProject: projectTrusted,
           projectRoot: workingDirectory,
           autoTrust: false,
-          eagerLoad: false,
+          eagerLoad: true,
           includeBuiltin: true,
           includeUser: true,
           includeGlobal: true,
@@ -2529,7 +2550,29 @@ function AppContent({
           setPluginResult(result);
 
           // Register plugin commands into the registry
-          removeCommands = registerPluginCommands(commandRegistry, result);
+          removeCommands = registerPluginCommands(
+            commandRegistry,
+            result,
+            async (prompt, allowedTools) => {
+              const loop = activeLoop.current;
+              if (
+                cancelled ||
+                !pluginSubmit.current ||
+                !loop ||
+                loop.getWorkingDirectory() !== workingDirectory ||
+                (projectTrusted && !PathTrustManager.getInstance().isTrusted(workingDirectory))
+              )
+                throw new Error("The plugin command belongs to an inactive workspace.");
+              await pluginSubmit.current(prompt, {
+                cwd: workingDirectory,
+                sessionId: loop.getRuntimeSessionId(),
+                active: () =>
+                  !cancelled &&
+                  (!projectTrusted || PathTrustManager.getInstance().isTrusted(workingDirectory)),
+                allowedTools,
+              });
+            }
+          );
           bumpCommandRegistryVersion();
 
           // Log plugin loading results
@@ -2557,7 +2600,7 @@ function AppContent({
       bumpCommandRegistryVersion();
       disposePlugins();
     };
-  }, [commandRegistry, bumpCommandRegistryVersion, workingDirectory]);
+  }, [commandRegistry, bumpCommandRegistryVersion, workingDirectory, projectTrusted]);
 
   // Load user-defined commands from ~/.vellum/commands
   useEffect(() => {
@@ -2601,6 +2644,13 @@ function AppContent({
         return;
       }
 
+      if (event === "plugins:refresh") {
+        setProjectAccess({
+          cwd: workingDirectory,
+          trusted: PathTrustManager.getInstance().isTrusted(workingDirectory),
+        });
+        return;
+      }
       if (event === "settings:open") {
         const category = (data as { category?: string } | undefined)?.category;
         const allowed: readonly string[] = [
@@ -2626,7 +2676,7 @@ function AppContent({
         }
       }
     },
-    [exit, addMessage, setMessages, switchToSession]
+    [exit, addMessage, setMessages, switchToSession, workingDirectory]
   );
 
   const contextProviderRef = useRef<DefaultContextProvider | null>(null);
@@ -3110,7 +3160,7 @@ function AppContent({
 
   // Handle message submission (for CommandInput onMessage)
   const handleMessage = useCallback(
-    async function sendMessage(text: string) {
+    async function sendMessage(text: string, plugin?: PluginPromptScope) {
       if (!text.trim()) return;
       // Keep the submitted prompt intact until the selected transcript is ready.
       await sessionTransitionRef.current;
@@ -3118,6 +3168,18 @@ function AppContent({
       // A message typed in that window starts a fresh turn as soon as it closes.
       if (taskSubmissionRef.current?.closing) await taskSubmissionRef.current.finished;
 
+      const checkPluginScope = () => {
+        if (
+          plugin &&
+          (!plugin.active() ||
+            agentLoopProp?.getWorkingDirectory() !== plugin.cwd ||
+            agentLoopProp?.getRuntimeSessionId() !== plugin.sessionId)
+        )
+          throw new Error("The plugin command belongs to an inactive chat.");
+      };
+      checkPluginScope();
+      if (plugin && taskSubmissionRef.current)
+        throw new Error("Start the plugin command in its active, idle chat.");
       const pendingQuestion = agentLoopProp?.getPendingUserPrompt();
       if (pendingQuestion && agentLoopProp) {
         const response = resolveFollowupResponse(text, pendingQuestion.suggestions ?? []);
@@ -3167,7 +3229,7 @@ function AppContent({
                   handler: async (value: string) => {
                     const saved = await saveCredential(value);
                     if (saved.kind !== "success") return saved;
-                    await sendMessage(text);
+                    await sendMessage(text, plugin);
                     return { kind: "success" };
                   },
                   onCancel: () => ({
@@ -3253,13 +3315,23 @@ function AppContent({
           );
         }
 
+        // Credentials and mode hooks can outlive the workspace that supplied this command.
+        checkPluginScope();
         // Add to input history
         addToHistory(processedText);
 
         // Preserve the order of the initial instruction and corrections typed during preparation.
-        agentLoopProp?.addMessage(createUserMessage([SessionParts.text(processedText)]), {
-          steeringBefore: earlierSteeringCount,
-        });
+        agentLoopProp?.addMessage(
+          createUserMessage(
+            [SessionParts.text(processedText)],
+            plugin?.allowedTools
+              ? { extra: { commandAllowedTools: plugin.allowedTools } }
+              : undefined
+          ),
+          {
+            steeringBefore: earlierSteeringCount,
+          }
+        );
 
         addMessage({ role: "user", content: processedText });
 
@@ -3447,6 +3519,7 @@ function AppContent({
     ]
   );
 
+  pluginSubmit.current = handleMessage;
   useEffect(() => () => shellRun.current?.abort(), []);
   const handleShell = useCallback(
     async (command: string) => {

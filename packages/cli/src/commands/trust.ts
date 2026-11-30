@@ -92,6 +92,7 @@ export const trustCommand: SlashCommand = {
 
     try {
       await manager.trustPath(targetPath, "always", "new_project");
+      ctx.emit("plugins:refresh");
       return success(`✓ Added to trusted paths: ${targetPath}`);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
@@ -140,6 +141,7 @@ export const untrustCommand: SlashCommand = {
 
     try {
       await manager.untrustPath(targetPath);
+      ctx.emit("plugins:refresh");
       return success(`✗ Removed from trusted paths: ${targetPath}`);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";

@@ -32,6 +32,7 @@ export interface PluginInitOptions {
    * @default process.cwd()
    */
   projectRoot?: string;
+  includeProject?: boolean;
 
   /**
    * Whether to automatically trust new plugins.
@@ -139,7 +140,7 @@ export function getPluginManager(): PluginManager | null {
  * console.log(`Loaded ${result.pluginCount} plugins`);
  *
  * // Access plugin commands
- * const commands = getPluginCommands(result.manager);
+ * const commands = getPluginCommands(result.manager, submitPrompt);
  * ```
  */
 export async function initializePlugins(
@@ -157,7 +158,7 @@ export async function initializePlugins(
 
   // Get search paths based on options
   const searchPaths = getSearchPaths({
-    projectRoot,
+    projectRoot: options.includeProject === false ? undefined : projectRoot,
     includeBuiltin,
     includeUser,
     includeGlobal,
@@ -222,13 +223,16 @@ export async function initializePlugins(
  *
  * @example
  * ```typescript
- * const commands = getPluginCommands(manager);
+ * const commands = getPluginCommands(manager, submitPrompt);
  * for (const cmd of commands) {
  *   commandRegistry.register(cmd);
  * }
  * ```
  */
-export function getPluginCommands(manager: PluginManager): SlashCommand[] {
+export function getPluginCommands(
+  manager: PluginManager,
+  submit: (prompt: string, allowedTools?: string[]) => Promise<void>
+): SlashCommand[] {
   const pluginCommands = manager.getCommands();
   const commands: SlashCommand[] = [];
 
@@ -237,14 +241,14 @@ export function getPluginCommands(manager: PluginManager): SlashCommand[] {
     // Need to wrap execute to adapt context types
     const cliCommand: SlashCommand = {
       name: cmd.name,
-      description: cmd.description,
+      description: `[${cmd.source}] ${cmd.description}`,
       kind: "plugin",
       category: "tools", // Plugin commands go to tools category
       aliases: cmd.aliases,
       execute: async (ctx: CommandContext): Promise<CommandResult> => {
         // Adapt CLI CommandContext to plugin CommandContext
         const pluginCtx = {
-          rawArgs: ctx.parsedArgs.raw,
+          rawArgs: ctx.parsedArgs.raw.trimStart().replace(/^\/\S+\s*/u, ""),
           parsedArgs: {
             positional: ctx.parsedArgs.positional,
             named: ctx.parsedArgs.named,
@@ -258,11 +262,15 @@ export function getPluginCommands(manager: PluginManager): SlashCommand[] {
 
         // Adapt plugin result to CLI result
         if (result.kind === "success") {
-          return {
-            kind: "success",
-            message: result.message,
-            data: result.data,
-          };
+          const data = result.data as { allowedTools?: string[] } | undefined;
+          if (!result.message?.trim())
+            return {
+              kind: "error",
+              code: "INVALID_ARGUMENT",
+              message: "The plugin command is empty.",
+            };
+          await submit(result.message, data?.allowedTools);
+          return { kind: "success" };
         } else {
           return {
             kind: "error",

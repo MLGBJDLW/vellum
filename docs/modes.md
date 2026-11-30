@@ -96,3 +96,19 @@ The dispatch design follows the enabled-tool list in
 [Codex](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/code_mode/execute_handler.rs)
 and the validated tool bindings in
 [Cloudflare Agents](https://github.com/cloudflare/agents/blob/main/packages/codemode/src/tool.ts).
+
+## Plugin prompt commands
+
+In interactive chat, Vellum loads Markdown commands from installed user and
+system plugins. Project plugins under `.vellum/plugins/` become available when
+the workspace path is trusted. `/trust` and `/untrust` refresh the command
+list. Help displays the plugin name alongside the command description.
+
+For a command whose template contains `$ARGUMENTS`, typing `/review src`
+submits the template with `src` substituted as literal text. The resulting
+turn uses the active chat, provider and normal tool approvals.
+A Markdown frontmatter field such as `allowed-tools: [read_file, glob]`
+limits the tools in that turn and any delegated work. An empty list allows a
+text-only response. Plugin components must be regular files inside their plugin
+directory. Discovering a prompt command reads data files. Shell hooks and
+executable entry points require separate runtime support.

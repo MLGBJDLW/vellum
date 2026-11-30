@@ -60,6 +60,8 @@ const CommandFrontmatterSchema = z.object({
 
   /** List of allowed tools for this command */
   "allowed-tools": z.array(z.string()).optional(),
+  allowedTools: z.array(z.string()).optional(),
+  argumentHint: z.string().optional(),
 });
 
 type CommandFrontmatter = z.infer<typeof CommandFrontmatterSchema>;
@@ -199,9 +201,10 @@ export function hasArgumentsVariable(content: string): boolean {
  * // }
  * ```
  */
-export function parseCommand(filePath: string, content: string): ParsedCommand {
+export function parseCommand(filePath: string, content: string, strict = false): ParsedCommand {
   const result = frontmatterParser.parse(content);
 
+  if (strict && !result.success) throw new Error("Invalid plugin command frontmatter.");
   let frontmatter: CommandFrontmatter | null = null;
   let body = content;
 
@@ -229,13 +232,12 @@ export function parseCommand(filePath: string, content: string): ParsedCommand {
   };
 
   // Add optional fields if present
-  if (frontmatter?.["argument-hint"]) {
-    parsed.argumentHint = frontmatter["argument-hint"];
-  }
-
-  if (frontmatter?.["allowed-tools"]?.length) {
-    parsed.allowedTools = frontmatter["allowed-tools"];
-  }
+  parsed.argumentHint = frontmatter?.["argument-hint"] ?? frontmatter?.argumentHint;
+  const dashed = frontmatter?.["allowed-tools"];
+  const camel = frontmatter?.allowedTools;
+  if (dashed || camel)
+    parsed.allowedTools =
+      dashed && camel ? dashed.filter((tool) => camel.includes(tool)) : (dashed ?? camel);
 
   return parsed;
 }

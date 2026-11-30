@@ -275,7 +275,11 @@ program
     parseApproval
   )
   // T039: --sandbox flag
-  .option("--sandbox <policy>", `Request an execution policy (only full-access is available)`, parseSandbox)
+  .option(
+    "--sandbox <policy>",
+    `Request an execution policy (only full-access is available)`,
+    parseSandbox
+  )
   // T040: --full-auto shortcut
   .option("--full-auto", "Use full-auto approval for the selected workflow", false)
   // Role selection (overrides mode default)
@@ -375,6 +379,7 @@ program
 
       // Create AgentLoop with PromptBuilder and unified tool container
       agentLoop = new AgentLoop({
+        parallelToolExecution: "reads",
         sessionId: createId(),
         mode: modeConfig,
         toolMode: options.toolMode,
@@ -505,10 +510,24 @@ program
   .addOption(toolModeOption())
   .option("-m, --model <model>", "Model to use (defaults to the provider's current model)")
   .option("-p, --provider <provider>", "Provider to use", parseProvider, "anthropic")
-  .option("--approval <policy>", `Set approval policy (${APPROVAL_POLICIES.join("|")})`, parseApproval)
+  .option(
+    "--approval <policy>",
+    `Set approval policy (${APPROVAL_POLICIES.join("|")})`,
+    parseApproval
+  )
   .option("--full-auto", "Use the full-auto approval preset")
-  .option("--sandbox <policy>", "Request an execution policy (only full-access is available)", parseSandbox)
-  .addOption(new Option("--output-format <format>", "Headless response format").choices(["text", "json", "stream-json"]))
+  .option(
+    "--sandbox <policy>",
+    "Request an execution policy (only full-access is available)",
+    parseSandbox
+  )
+  .addOption(
+    new Option("--output-format <format>", "Headless response format").choices([
+      "text",
+      "json",
+      "stream-json",
+    ])
+  )
   .addOption(new Option("--json", "Write a single JSON result to stdout").conflicts("outputFormat"))
   .action(async (prompt: string | undefined, options) => {
     const model = options.model ?? getDefaultModelId(options.provider);

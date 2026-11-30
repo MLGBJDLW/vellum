@@ -117,3 +117,50 @@ it("bounds deeply nested syntax and repeated references before dispatching expan
   expect((await runCodeCell(cell, tools, dispatch)).result).toContain("exceeds 1 MiB");
   expect(dispatch).toHaveBeenCalledTimes(1);
 });
+
+it("enforces a saved plugin command's empty tool list and restores tools for ordinary chat", async () => {
+  const tools = [
+    { name: "read_file", description: "Read a file", inputSchema: { type: "object" } },
+  ];
+  let first = true;
+  const stream = vi.spyOn(LLM, "stream").mockImplementation(async function* () {
+    if (first)
+      yield {
+        type: "toolCall",
+        id: "blocked",
+        name: "read_file",
+        input: { path: "no-file-needed" },
+      };
+    else yield { type: "text", content: "Ready." };
+    yield { type: "done", stopReason: first ? "tool_use" : "end_turn" };
+  });
+  const loop = new AgentLoop({
+    sessionId: "command-test",
+    mode: MODE_CONFIGS.code,
+    cwd: process.cwd(),
+    model: "fixture",
+    providerType: "deepseek",
+    tools,
+    enableEvidencePack: false,
+  });
+  try {
+    loop.replaceSession("command-test", [
+      createUserMessage([SessionParts.text("Summarize")], { extra: { commandAllowedTools: [] } }),
+    ]);
+    await loop.run();
+    expect(stream.mock.calls[0]?.[0].tools).toEqual([]);
+    expect(loop.getMessages().at(-1)?.parts).toContainEqual(
+      expect.objectContaining({
+        type: "tool_result",
+        isError: true,
+        content: expect.stringContaining("allowed-tools"),
+      })
+    );
+    first = false;
+    loop.addMessage(createUserMessage([SessionParts.text("New task")]));
+    await loop.run();
+    expect(stream.mock.lastCall?.[0].tools).toEqual(tools);
+  } finally {
+    stream.mockRestore();
+  }
+});

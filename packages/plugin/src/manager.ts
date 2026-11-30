@@ -486,7 +486,7 @@ export class PluginManager {
           argumentHint: cmd.argumentHint,
           execute: async (ctx) => {
             // Substitute $ARGUMENTS in content
-            const content = cmd.content.replace(/\$ARGUMENTS/g, ctx.rawArgs.trim());
+            const content = cmd.content.replaceAll("$ARGUMENTS", () => ctx.rawArgs.trim());
             return {
               kind: "success",
               message: content,

@@ -140,6 +140,8 @@ export interface AgentLoopConfig {
   projectRoot?: string;
   /** Model-facing tool interface. Defaults to traditional function calls. */
   toolMode?: ToolMode;
+  /** Inherited ceiling when a plugin command delegates work. */
+  commandAllowedTools?: string[];
   /** Available tools for the agent */
   tools?: ToolDefinition[];
   /** Include workspace MCP tools as servers connect and disconnect. */
@@ -253,7 +255,7 @@ export interface AgentLoopConfig {
    * Note: Tools requiring user permission (ask) will still block.
    * @default false
    */
-  parallelToolExecution?: boolean;
+  parallelToolExecution?: boolean | "reads";
   /**
    * Maximum number of tools to execute concurrently (T075).
    * Only applies when parallelToolExecution is true.
@@ -509,6 +511,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
   /** Current iteration count for the agentic loop (T058) */
   private iterationCount = 0;
   private activeRun: Promise<void> | undefined;
+  private commandTools?: Set<string>;
   private pendingSteering: SessionMessage[] = [];
   private streamRequestActive = false;
   private steeringInterrupted = false;
@@ -1033,13 +1036,24 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
   steer(message: SessionMessage): void {
     if (message.role !== "user") throw new Error("Steering requires a user message");
     if (this.state === "shutdown") throw new Error("Cannot steer a shutdown agent");
-    this.pendingSteering.push(message);
+    this.pendingSteering.push(this.withCommandScope(message));
     if (this.streamRequestActive && !this.cancellation.isCancelled) {
       this.steeringInterrupted = true;
       this.abortController?.abort();
       if (this.pauseSignal.isPaused()) this.resume();
     }
     this.emit("steeringChanged", this.pendingSteering.length);
+  }
+
+  private withCommandScope(message: SessionMessage): SessionMessage {
+    if (!this.commandTools) return message;
+    return {
+      ...message,
+      metadata: {
+        ...message.metadata,
+        extra: { ...message.metadata.extra, commandAllowedTools: [...this.commandTools] },
+      },
+    };
   }
 
   getPendingSteeringCount(): number {
@@ -1218,6 +1232,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       : this.config.tools;
     const configuredTools = tools.filter(
       (tool) =>
+        (!this.commandTools || this.commandTools.has(tool.name)) &&
         (tool.name !== "switch_workspace" ||
           (!!this.config.prepareWorkspace &&
             !this.config.parentSessionId &&
@@ -1698,7 +1713,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     }
 
     // Build and inject evidence pack if available
-    if (this.evidencePackSystem) {
+    if (this.evidencePackSystem && !this.commandTools) {
       try {
         let user: SessionMessage | undefined;
         for (let i = this.messages.length - 1; i >= 0; i--) {
@@ -1873,6 +1888,23 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
    */
   async run(): Promise<void> {
     if (this.activeRun) return this.activeRun;
+    const inherited = this.config.commandAllowedTools;
+    this.commandTools = inherited ? new Set(inherited) : undefined;
+    // A command-scoped turn may be resumed from persisted history. Ordinary
+    // user turns start with only the inherited worker ceiling.
+    for (let index = this.messages.length - 1; index >= 0; index--) {
+      const message = this.messages[index];
+      if (message?.role !== "user") continue;
+      const allowed = message.metadata.extra?.commandAllowedTools;
+      if (Array.isArray(allowed))
+        this.commandTools = new Set(
+          allowed.filter(
+            (name): name is string =>
+              typeof name === "string" && (!inherited || inherited.includes(name))
+          )
+        );
+      break;
+    }
     if (this.modeManager) {
       this.config.mode = this.modeManager.getModeConfig(this.modeManager.getCurrentMode());
       this.config.agentLevel = this.modeManager.getEffectiveAgentLevel();
@@ -1901,6 +1933,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       await this.activeRun;
     } finally {
       this.activeRun = undefined;
+      this.commandTools = undefined;
       if (activity instanceof SimpleActivityTracker) activity.endOperation("agent-run");
     }
   }
@@ -2213,11 +2246,13 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         if (this.pendingSteering.length > 0) this.nextIterationRequested = true;
         else if (continueOutput && !this.terminationManager.checkTermination().shouldTerminate) {
           this.messages.push(
-            createUserMessage([
-              SessionParts.text(
-                "The response reached the output token limit. Continue from where you stopped without repeating completed work."
-              ),
-            ])
+            this.withCommandScope(
+              createUserMessage([
+                SessionParts.text(
+                  "The response reached the output token limit. Continue from where you stopped without repeating completed work."
+                ),
+              ])
+            )
           );
           this.nextIterationRequested = true;
         } else this.emit("complete");
@@ -2311,6 +2346,15 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     },
     allowCompletion = true
   ): Promise<SingleToolCallResult> {
+    if (this.commandTools && !this.commandTools.has(call.name)) {
+      return {
+        id: call.id,
+        name: call.name,
+        result: "Tool is outside this command’s allowed-tools list.",
+        isError: true,
+        permissionBlocked: true,
+      };
+    }
     if (call.name.toLowerCase() === "switch_workspace" && !allowCompletion) {
       return {
         id: call.id,
@@ -2589,94 +2633,38 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     // Track if any permission was blocked (stops continuation)
     let permissionBlocked = false;
 
-    // T075: Parallel tool execution support
-    const parallelEnabled = this.config.parallelToolExecution ?? false;
-    const maxConcurrency = this.config.maxToolConcurrency ?? 5;
+    const requestedConcurrency = this.config.maxToolConcurrency ?? 5;
+    const concurrency =
+      this.config.parallelToolExecution && Number.isFinite(requestedConcurrency)
+        ? Math.max(1, Math.floor(requestedConcurrency))
+        : 1;
+    const concurrencyGroup = (call: (typeof toolCalls)[number]) => {
+      const definition = this.toolExecutor.getTool(call.name)?.definition;
+      if (call.name === "delegate_agent" && this.config.parallelToolExecution === true)
+        return "delegation";
+      return definition?.kind === "read" && definition.category !== "network" ? "read" : undefined;
+    };
 
-    if (parallelEnabled && toolCalls.length > 1) {
-      // Parallel execution with concurrency limit using semaphore pattern
-      this.logger?.debug("Executing tool calls in parallel", {
-        toolCount: toolCalls.length,
-        maxConcurrency,
-      });
-
-      let permits = maxConcurrency;
-      const waiting: Array<() => void> = [];
-
-      const acquire = async (): Promise<void> => {
-        if (permits > 0) {
-          permits--;
-          return;
-        }
-        return new Promise<void>((resolve) => {
-          waiting.push(resolve);
-        });
-      };
-
-      const release = (): void => {
-        const next = waiting.shift();
-        if (next) {
-          next();
-        } else {
-          permits++;
-        }
-      };
-
-      // Create execution promises with concurrency control
-      const executionPromises = toolCalls.map(async (call): Promise<void> => {
-        // Check for cancellation before acquiring permit
-        if (this.cancellation.isCancelled || this.pendingSteering.length > 0) {
-          return;
-        }
-
-        await acquire();
-        try {
-          // Double-check cancellation after acquiring permit
-          if (this.cancellation.isCancelled || this.pendingSteering.length > 0) {
-            return;
-          }
-
-          const result = await dispatch(call);
-
-          // Collect result (thread-safe - push is atomic in JS)
-          toolResults.push({
-            id: result.id,
-            name: result.name,
-            result: result.result,
-            isError: result.isError,
-          });
-
-          if (result.permissionBlocked) {
-            permissionBlocked = true;
-          }
-        } finally {
-          release();
-        }
-      });
-
-      // Wait for all executions to complete
-      await Promise.all(executionPromises);
-    } else {
-      // Sequential execution (original behavior)
-      for (const call of toolCalls) {
-        // Check for cancellation between tool calls
-        if (this.cancellation.isCancelled || this.pendingSteering.length > 0) {
-          break;
-        }
-
-        const result = await dispatch(call);
-
-        toolResults.push({
-          id: result.id,
-          name: result.name,
-          result: result.result,
-          isError: result.isError,
-        });
-
-        if (result.permissionBlocked) {
-          permissionBlocked = true;
+    // A write, shell command, or session action is a barrier between groups of reads.
+    for (let index = 0; index < toolCalls.length; ) {
+      if (this.cancellation.isCancelled || this.pendingSteering.length > 0) break;
+      const first = toolCalls[index];
+      if (!first) break;
+      let end = index + 1;
+      const group = concurrency > 1 ? concurrencyGroup(first) : undefined;
+      if (group) {
+        while (end < toolCalls.length && end - index < concurrency) {
+          const next = toolCalls[end];
+          if (!next || concurrencyGroup(next) !== group) break;
+          end++;
         }
       }
+      const results = await Promise.all(toolCalls.slice(index, end).map(dispatch));
+      for (const result of results) {
+        toolResults.push(result);
+        if (result.permissionBlocked) permissionBlocked = true;
+      }
+      index = end;
     }
 
     // Add assistant message with tool calls to history (T058)
@@ -2988,6 +2976,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         providerType: this.config.providerType,
         model: signal.model ?? this.config.model,
         toolMode: this.config.toolMode,
+        commandAllowedTools: this.commandTools ? [...this.commandTools] : undefined,
         maxIterations: signal.maxTurns,
         cwd: this.config.cwd,
         sessionBudget: this.config.sessionBudget ?? {

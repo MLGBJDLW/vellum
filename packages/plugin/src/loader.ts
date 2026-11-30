@@ -12,6 +12,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
 import type { PluginAgentDefinition } from "./agents/types.js";
+import { parseCommand } from "./commands/parser.js";
 import type { DiscoveredPlugin, PluginSource } from "./discovery.js";
 import { type HooksConfig, HooksConfigSchema } from "./hooks/types.js";
 import { type PluginManifest, safeParsePluginManifest } from "./manifest.js";
@@ -147,6 +148,18 @@ interface LoadWarnings {
 // L1 Loading - Manifest Only
 // =============================================================================
 
+async function readPluginFile(root: string, file: string): Promise<string> {
+  const [canonicalRoot, canonicalFile] = await Promise.all([fs.realpath(root), fs.realpath(file)]);
+  const relative = path.relative(canonicalRoot, canonicalFile);
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error("Plugin components must reside inside their plugin directory.");
+  }
+  const info = await fs.stat(canonicalFile);
+  if (!info.isFile() || info.size > 1_048_576)
+    throw new Error("Expected a regular plugin metadata file under 1 MiB.");
+  return fs.readFile(canonicalFile, "utf8");
+}
+
 /**
  * Performs L1 (light) loading of a plugin - manifest only.
  *
@@ -177,7 +190,7 @@ export async function loadManifestOnly(
   // Read manifest file
   let manifestContent: string;
   try {
-    manifestContent = await fs.readFile(manifestPath, "utf-8");
+    manifestContent = await readPluginFile(root, manifestPath);
   } catch (error) {
     throw new PluginLoadError(
       `Failed to read manifest file: ${manifestPath}`,
@@ -326,7 +339,7 @@ export async function loadPlugin(
 
   // Validate plugin hash if requested
   if (validateHash) {
-    const manifestContent = await fs.readFile(discovered.manifestPath);
+    const manifestContent = await readPluginFile(discovered.root, discovered.manifestPath);
     const actualHash = createHash("sha256").update(manifestContent).digest("hex");
 
     if (expectedHash && actualHash !== expectedHash) {
@@ -389,7 +402,7 @@ async function loadCommands(
         ? expandedPath
         : path.resolve(root, expandedPath);
 
-      const content = await fs.readFile(absolutePath, "utf-8");
+      const content = await readPluginFile(root, absolutePath);
       const command = parseCommandFile(content, absolutePath);
 
       if (command) {
@@ -424,7 +437,7 @@ async function loadAgents(
         ? expandedPath
         : path.resolve(root, expandedPath);
 
-      const content = await fs.readFile(absolutePath, "utf-8");
+      const content = await readPluginFile(root, absolutePath);
       const agent = parseAgentFile(content, absolutePath, manifest.name);
 
       if (agent) {
@@ -459,7 +472,7 @@ async function loadSkills(
         ? expandedPath
         : path.resolve(root, expandedPath);
 
-      const content = await fs.readFile(absolutePath, "utf-8");
+      const content = await readPluginFile(root, absolutePath);
       const skill = parseSkillFile(content, absolutePath);
 
       if (skill) {
@@ -496,7 +509,7 @@ async function loadHooks(
       ? expandedPath
       : path.resolve(root, expandedPath);
 
-    const content = await fs.readFile(absolutePath, "utf-8");
+    const content = await readPluginFile(root, absolutePath);
     const hooksJson = JSON.parse(content);
 
     const parseResult = HooksConfigSchema.safeParse(hooksJson);
@@ -539,22 +552,9 @@ async function loadHooks(
  * ```
  */
 function parseCommandFile(content: string, filePath: string): PluginCommand | null {
-  const { frontmatter, body } = parseFrontmatter(content);
-
-  if (!frontmatter.name || !frontmatter.description) {
-    return null;
-  }
-
-  return {
-    name: String(frontmatter.name),
-    description: String(frontmatter.description),
-    argumentHint: frontmatter.argumentHint ? String(frontmatter.argumentHint) : undefined,
-    allowedTools: Array.isArray(frontmatter.allowedTools)
-      ? frontmatter.allowedTools.map(String)
-      : undefined,
-    content: body.trim(),
-    filePath,
-  };
+  if (!/^---\r?\n/u.test(content)) return null;
+  const parsed = parseCommand(filePath, content, true);
+  return { ...parsed, content: parsed.content.trim() };
 }
 
 /**

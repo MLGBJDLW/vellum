@@ -94,6 +94,7 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
     const orchestrator = getOrCreateOrchestrator({ toolContainer });
 
     agentLoop = new AgentLoop({
+      parallelToolExecution: "reads",
       sessionId: createId(),
       mode: modeConfig,
       toolMode: options.toolMode,

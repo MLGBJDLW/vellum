@@ -16,6 +16,7 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { getBuiltinPluginsDir, getGlobalPluginsDir, getUserPluginsDir } from "./paths.js";
 
 // =============================================================================
 // Constants
@@ -141,6 +142,12 @@ export async function scanDirectory(
     throw error;
   }
 
+  // Project paths may be links (including Windows junctions). Check the
+  // canonical plugin root against the workspace before reading any manifest.
+  const workspace =
+    source === "project" && path.basename(path.dirname(dir)) === ".vellum"
+      ? await fs.realpath(path.resolve(dir, "../.."))
+      : undefined;
   // Process each entry in parallel
   const checks = entries.map(async (entry) => {
     // Determine if entry is a directory (follow symlinks)
@@ -166,6 +173,11 @@ export async function scanDirectory(
     // Check for plugin manifest
     const manifestPath = path.join(entryPath, PLUGIN_DIR_NAME, MANIFEST_FILE_NAME);
     try {
+      if (workspace) {
+        const relative = path.relative(workspace, await fs.realpath(entryPath));
+        if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
+          return null;
+      }
       await fs.access(manifestPath, fs.constants.R_OK);
       return {
         name: entryName,
@@ -237,11 +249,17 @@ export async function discoverPlugins(searchPaths: string[]): Promise<Discovered
   const seenNames = new Set<string>();
   const allPlugins: DiscoveredPlugin[] = [];
 
+  const standardSources = new Map<string, PluginSource>([
+    [path.resolve(getUserPluginsDir()), "user"],
+    [path.resolve(getGlobalPluginsDir()), "global"],
+    [path.resolve(getBuiltinPluginsDir()), "builtin"],
+  ]);
   // Process paths in order (priority order)
   for (const [index, searchPath] of searchPaths.entries()) {
     // Determine source based on position
     // Default to 'user' if index exceeds known sources
-    const source = INDEX_TO_SOURCE[index] ?? "user";
+    const source =
+      standardSources.get(path.resolve(searchPath)) ?? INDEX_TO_SOURCE[index] ?? "user";
 
     const plugins = await scanDirectory(searchPath, source);
 
