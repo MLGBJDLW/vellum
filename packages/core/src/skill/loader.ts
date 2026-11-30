@@ -135,7 +135,9 @@ export class SkillLoader {
     const result = await this.discovery.discoverAll();
 
     // L1 scan each discovered skill
-    const scanResult = await this.scanL1(result.deduplicated);
+    const nextCache = new Map<string, SkillCacheEntry>();
+    const scanResult = await this.scanL1(result.deduplicated, nextCache);
+    this.cache = nextCache;
 
     // Log any scan failures
     if (scanResult.failed.length > 0) {
@@ -160,8 +162,6 @@ export class SkillLoader {
    * Re-initialize the loader (clears cache and rediscovers).
    */
   async reinitialize(): Promise<number> {
-    this.cache.clear();
-    this.initialized = false;
     return this.initialize();
   }
 
@@ -171,7 +171,7 @@ export class SkillLoader {
    * @param locations - Skill locations to scan
    * @returns Scan result with count of scanned skills and any failures
    */
-  async scanL1(locations: SkillLocation[]): Promise<ScanResult> {
+  async scanL1(locations: SkillLocation[], cache = this.cache): Promise<ScanResult> {
     const failed: Array<{ path: string; error: string }> = [];
     let scanned = 0;
 
@@ -193,7 +193,15 @@ export class SkillLoader {
           lastAccessedAt: new Date(),
         };
 
-        this.cache.set(scan.name, entry);
+        const existing = cache.get(scan.name);
+        if (
+          !existing ||
+          existing.location.priority < location.priority ||
+          (existing.location.priority === location.priority &&
+            existing.location.path > location.path)
+        ) {
+          cache.set(scan.name, entry);
+        }
         scanned++;
         this.logger?.debug(`L1 scanned: ${scan.name}`);
       } catch (error) {

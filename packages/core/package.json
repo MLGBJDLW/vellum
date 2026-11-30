@@ -11,7 +11,7 @@
   },
   "scripts": {
     "build": "rimraf dist && tsup src/index.ts --format esm && tsc -p tsconfig.build.json",
-    "postbuild": "node -e \"const fs=require('fs');const p=require('path');fs.cpSync(p.join('src','prompts','markdown'),p.join('dist','markdown'),{recursive:true})\"",
+    "postbuild": "node -e \"const fs=require('fs');const p=require('path');fs.cpSync(p.join('src','prompts','markdown'),p.join('dist','markdown'),{recursive:true});fs.cpSync(p.join('src','skill','builtin'),p.join('dist','builtin'),{recursive:true,filter:f=>!f.endsWith('.ts')})\"",
     "dev": "tsup src/index.ts --format esm --watch src --onSuccess \"tsc -p tsconfig.build.json\"",
     "typecheck": "tsc --noEmit",
     "clean": "rimraf dist"

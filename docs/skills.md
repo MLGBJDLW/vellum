@@ -6,6 +6,19 @@
 
 The Skills System enables Vellum to adapt its behavior based on context. Skills are modular prompt fragments that activate automatically when certain conditions are met, providing specialized knowledge, best practices, and rules for specific domains.
 
+### Install community skills
+
+Ask Vellum to find a skill for a task or to install a named skill from a repository. The built-in `install-skills` workflow uses the existing shell approval policy. It shows the source and installs the selected skill in the current workspace. Node.js, npm with `npx`, and network access are required for remote sources.
+
+For example, to install the upstream skill finder yourself:
+
+```sh
+npx --yes skills add vercel-labs/skills --skill find-skills --agent universal --yes
+vellum skill show find-skills --content
+```
+
+Vellum reads project skills from `.vellum/skills` and `.agents/skills`, in that order. User skills can also live in `~/.agents/skills` or the universal agent configuration directory (`$XDG_CONFIG_HOME/agents/skills`, defaulting to `~/.config/agents/skills`). The agent can call `skill` with no name to list installed skills, or pass `{"name":"find-skills","refresh":true}` to load a new installation during the same session. Standard Agent Skills need only `name` and `description` in their frontmatter. Vellum-specific triggers enable automatic activation.
+
 ### Key Concepts
 
 - **Skill**: A self-contained unit of specialized knowledge with activation triggers
@@ -80,9 +93,10 @@ tags:
 |-------|------|-------------|
 | `name` | string | Unique identifier (lowercase alphanumeric + hyphens, max 100 chars) |
 | `description` | string | Brief description (max 2048 chars) |
-| `triggers` | array | At least one trigger pattern |
 
 ### Optional Fields
+
+The `triggers` array enables automatic activation.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -534,7 +548,7 @@ When the same skill exists in multiple sources:
 
 If a skill fails to parse:
 - Validate YAML syntax in frontmatter
-- Ensure required fields (name, description, triggers) are present
+- Ensure required fields (name, description) are present
 - Check trigger patterns are non-empty (except for `always` type)
 - Run `vellum skill validate --skill <name> --strict`
 

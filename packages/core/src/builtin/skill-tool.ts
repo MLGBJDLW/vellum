@@ -22,7 +22,15 @@ import { defineTool, fail, ok } from "../types/index.js";
  */
 export const skillParamsSchema = z.object({
   /** Name of the skill to load */
-  name: z.string().min(1).describe("The name of the skill to load"),
+  name: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Skill to load. Omit to list available names and descriptions."),
+  refresh: z
+    .boolean()
+    .optional()
+    .describe("Rescan skills on disk after an install, update, or removal."),
 });
 
 /** Inferred type for skill parameters */
@@ -123,8 +131,7 @@ function estimateTokens(content: string): number {
 export const skillTool = defineTool<typeof skillParamsSchema, SkillOutput>({
   name: "skill",
   description:
-    "Load a skill by name to get specialized rules, patterns, and examples for the current task. " +
-    "Skills provide domain-specific knowledge that helps produce better results.",
+    "List installed skills or load their instructions by name. For requests to find or install skills, load install-skills. After installing, set refresh to true.",
   parameters: skillParamsSchema,
   kind: "read",
   category: "skill",
@@ -136,6 +143,44 @@ export const skillTool = defineTool<typeof skillParamsSchema, SkillOutput>({
     }
 
     const { name } = input;
+
+    const manager = sharedManager;
+    if (!manager) {
+      return ok({
+        success: false,
+        error: "Skill system not initialized. SkillManager not available.",
+      });
+    }
+
+    // Ensure manager is initialized
+    if (!manager.isInitialized()) {
+      try {
+        await manager.initialize();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return ok({
+          success: false,
+          error: `Failed to initialize skill system: ${message}`,
+        });
+      }
+    }
+
+    if (input.refresh) {
+      await manager.refresh();
+    }
+
+    if (!name) {
+      const skills = manager
+        .getAllSkills()
+        .filter((skill) => checkPermission(skill.name) !== "deny")
+        .sort((a, b) => a.name.localeCompare(b.name));
+      return ok({
+        success: true,
+        output:
+          skills.map((skill) => `${skill.name}: ${skill.description}`).join("\n") ||
+          "No skills available.",
+      });
+    }
 
     // Check permission
     const permission = checkPermission(name);
@@ -150,8 +195,7 @@ export const skillTool = defineTool<typeof skillParamsSchema, SkillOutput>({
     if (permission === "ask") {
       // For 'ask' permission, we need user confirmation
       // This should be handled by the permission system
-      // Guard: if checkPermission unavailable, allow for backward compatibility
-      const allowed = (await ctx.checkPermission?.(`load skill: ${name}`)) ?? true;
+      const allowed = (await ctx.checkPermission?.(`load skill: ${name}`)) ?? false;
       if (!allowed) {
         return ok({
           success: false,
@@ -160,29 +204,8 @@ export const skillTool = defineTool<typeof skillParamsSchema, SkillOutput>({
       }
     }
 
-    // Get or create skill manager
-    if (!sharedManager) {
-      return ok({
-        success: false,
-        error: "Skill system not initialized. SkillManager not available.",
-      });
-    }
-
-    // Ensure manager is initialized
-    if (!sharedManager.isInitialized()) {
-      try {
-        await sharedManager.initialize();
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return ok({
-          success: false,
-          error: `Failed to initialize skill system: ${message}`,
-        });
-      }
-    }
-
     // Load the skill
-    const loaded = await sharedManager.loadSkill(name);
+    const loaded = await manager.loadSkill(name);
 
     if (!loaded) {
       return ok({
@@ -191,50 +214,16 @@ export const skillTool = defineTool<typeof skillParamsSchema, SkillOutput>({
       });
     }
 
-    // Build output content
-    const sections: string[] = [];
-
-    sections.push(`# Skill: ${loaded.name}`);
-    sections.push("");
-    sections.push(`**Description:** ${loaded.description}`);
-    sections.push("");
-
-    if (loaded.rules?.trim()) {
-      sections.push("## Rules");
-      sections.push("");
-      sections.push(loaded.rules);
-      sections.push("");
-    }
-
-    if (loaded.patterns?.trim()) {
-      sections.push("## Patterns");
-      sections.push("");
-      sections.push(loaded.patterns);
-      sections.push("");
-    }
-
-    if (loaded.antiPatterns?.trim()) {
-      sections.push("## Anti-Patterns");
-      sections.push("");
-      sections.push(loaded.antiPatterns);
-      sections.push("");
-    }
-
-    if (loaded.examples?.trim()) {
-      sections.push("## Examples");
-      sections.push("");
-      sections.push(loaded.examples);
-      sections.push("");
-    }
-
-    if (loaded.referencesSection?.trim()) {
-      sections.push("## References");
-      sections.push("");
-      sections.push(loaded.referencesSection);
-      sections.push("");
-    }
-
-    const output = sections.join("\n").trim();
+    const output = [
+      `# Skill: ${loaded.name}`,
+      `**Description:** ${loaded.description}`,
+      `Skill directory: ${loaded.path}`,
+      loaded.frontmatter.compatibility?.environment,
+      loaded.body ?? loaded.raw,
+    ]
+      .filter(Boolean)
+      .join("\n\n")
+      .trim();
 
     return ok({
       success: true,

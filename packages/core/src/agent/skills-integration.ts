@@ -112,9 +112,7 @@ export class AgentSkillsIntegration {
         if (this.skillManager) {
           setSkillManager(this.skillManager);
         }
-        if (this.config.skillConfig) {
-          setSkillConfig(this.config.skillConfig);
-        }
+        setSkillConfig(this.config.skillConfig ?? {});
       })
       .catch((error) => {
         this.deps.logger?.warn("Failed to initialize Skills System", { error });

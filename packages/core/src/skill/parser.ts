@@ -156,6 +156,7 @@ export class SkillParser {
       antiPatterns: sectionMap.get("Anti-Patterns") ?? "",
       examples: sectionMap.get("Examples") ?? "",
       referencesSection: sectionMap.get("References") ?? "",
+      body: parseResult.body.trim(),
       raw: content,
       loadedAt: new Date(),
     };
@@ -232,6 +233,7 @@ export class SkillParser {
       antiPatterns: sectionMap.get("Anti-Patterns") ?? "",
       examples: sectionMap.get("Examples") ?? "",
       referencesSection: sectionMap.get("References") ?? "",
+      body: parseResult.body.trim(),
       raw: content,
       loadedAt: new Date(),
     };

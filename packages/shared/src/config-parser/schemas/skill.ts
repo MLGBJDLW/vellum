@@ -106,6 +106,10 @@ export type SkillTriggerInput = z.input<typeof skillTriggerSchema>;
  * ```
  */
 export const skillCompatibilitySchema = z.object({
+  environment: z
+    .string()
+    .optional()
+    .describe("Runtime requirements from the Agent Skills manifest"),
   /**
    * Minimum Vellum version required (semver range).
    */
@@ -287,7 +291,10 @@ export const skillFrontmatterCompatSchema = z
 
     dependencies: z.array(z.string()).optional().describe("Dependencies on other skills"),
 
-    compatibility: skillCompatibilitySchema.optional().describe("Version and tool requirements"),
+    compatibility: z
+      .union([skillCompatibilitySchema, z.string()])
+      .optional()
+      .describe("Environment or tool requirements"),
 
     tags: z.array(z.string()).optional().describe("Tags for categorization"),
 
@@ -308,19 +315,19 @@ export const skillFrontmatterCompatSchema = z
     if (!description) {
       throw new Error("Description is required (use 'description' or 'desc')");
     }
-    if (!triggers || triggers.length === 0) {
-      throw new Error("At least one trigger is required (use 'triggers' or 'when')");
-    }
 
     return {
       name: data.name,
       description,
-      triggers,
+      triggers: triggers ?? [],
       version: data.version,
       author: data.author,
       priority: data.priority ?? 50,
       dependencies: dependencies ?? [],
-      compatibility: data.compatibility,
+      compatibility:
+        typeof data.compatibility === "string"
+          ? { environment: data.compatibility }
+          : data.compatibility,
       tags: data.tags ?? [],
     };
   });

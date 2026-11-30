@@ -31,7 +31,10 @@ export default defineConfig({
     const promptsSrc = resolve(__dirname, "../core/src/prompts/markdown");
     const promptsDest = resolve(__dirname, "dist/markdown");
     cpSync(promptsSrc, promptsDest, { recursive: true });
-    console.log("Copied prompts to dist/markdown");
+    cpSync(resolve(__dirname, "../core/src/skill/builtin"), resolve(__dirname, "dist/builtin"), {
+      recursive: true,
+      filter: (file) => !file.endsWith(".ts"),
+    });
   },
 
   // Bundle ALL workspace packages into the CLI
