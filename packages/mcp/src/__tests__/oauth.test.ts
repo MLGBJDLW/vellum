@@ -334,6 +334,17 @@ describe("VellumOAuthClientProvider", () => {
 // ============================================
 
 describe("McpOAuthManager", () => {
+  beforeEach(() => {
+    // Issuer discovery has its own HTTP tests. Manager lifecycle fixtures should
+    // not depend on the availability or TLS handshake of an example domain.
+    vi.spyOn(DynamicClientRegistration.prototype, "discoverMetadata").mockRejectedValue(
+      new Error("No metadata")
+    );
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const serverName = "test-server";
   const serverUrl = "https://mcp.example.com";
 

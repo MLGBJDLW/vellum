@@ -13,7 +13,6 @@ import type { EvalEnvironment, EvalTask, HarnessOptions } from "./types.js";
 /**
  * EvalHarness creates isolated environments for evaluation
  * - Temp directory per task
- * - Auto-approve permissions (for eval)
  * - Configured AgentLoop config (caller creates actual instance)
  */
 export class EvalHarness {
@@ -22,7 +21,7 @@ export class EvalHarness {
 
   constructor(options: HarnessOptions = {}) {
     this.options = {
-      autoApproveAll: options.autoApproveAll ?? true,
+      autoApproveAll: options.autoApproveAll ?? false,
       ...options,
     };
   }
@@ -93,7 +92,7 @@ export class EvalHarness {
       projectRoot: env.workingDir,
       maxIterations: 20,
       terminationLimits,
-      // Eval-specific: auto-approve to avoid user interaction
+      // Non-interactive runs use an explicit permission checker
       // The runner will need to set up appropriate permission checker
       interactive: false,
     };

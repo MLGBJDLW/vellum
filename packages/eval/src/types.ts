@@ -313,7 +313,7 @@ export interface HarnessOptions {
   model?: string;
   /** Extra tools to enable */
   extraTools?: string[];
-  /** Auto-approve all permission requests (default: true) */
+  /** Legacy harness option (default: false); the executor owns authorization */
   autoApproveAll?: boolean;
 }
 

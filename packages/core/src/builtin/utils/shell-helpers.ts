@@ -358,6 +358,7 @@ export async function executeShell(
     const stdoutStreamDecoder = new StringDecoder("utf8");
     const stderrStreamDecoder = new StringDecoder("utf8");
     let killed = false;
+    let termination: Promise<void> | undefined;
     let killSignal: NodeJS.Signals | null = null;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     let childProcess: ChildProcess | undefined;
@@ -408,7 +409,7 @@ export async function executeShell(
         killed = true;
         killSignal = "SIGTERM";
         // Kill the entire process tree, not just the parent
-        void killProcessTree(childProcess.pid).catch(terminationFailed);
+        termination ??= killProcessTree(childProcess.pid).catch(terminationFailed);
       }
     };
 
@@ -452,7 +453,7 @@ export async function executeShell(
           killed = true;
           killSignal = "SIGTERM";
           // Kill the entire process tree, not just the parent
-          void killProcessTree(childProcess.pid).catch(terminationFailed);
+          termination ??= killProcessTree(childProcess.pid).catch(terminationFailed);
         }
       }, timeout);
     };
@@ -540,7 +541,7 @@ export async function executeShell(
       };
 
       capture?.stream.end();
-      void captureFinished.then(async () => {
+      void Promise.all([captureFinished, termination]).then(async () => {
         const savedPath = truncated && !captureFailed ? capture?.filepath : undefined;
         if (capture && !savedPath) await fs.unlink(capture.filepath).catch(() => {});
         finalizeResult(savedPath);

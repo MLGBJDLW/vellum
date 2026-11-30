@@ -31,6 +31,9 @@ export default defineConfig({
     const promptsSrc = resolve(__dirname, "../core/src/prompts/markdown");
     const promptsDest = resolve(__dirname, "dist/markdown");
     cpSync(promptsSrc, promptsDest, { recursive: true });
+    cpSync(resolve(__dirname, "../eval/tasks"), resolve(__dirname, "dist/eval-tasks"), {
+      recursive: true,
+    });
     cpSync(resolve(__dirname, "../core/src/skill/builtin"), resolve(__dirname, "dist/builtin"), {
       recursive: true,
       filter: (file) => !file.endsWith(".ts"),

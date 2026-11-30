@@ -26,6 +26,7 @@ export interface LLMJudgeProvider {
 export interface ResultCheckerOptions {
   /** LLM provider for judge evaluation */
   judgeProvider?: LLMJudgeProvider;
+  allowTestCommands?: boolean;
 }
 
 /**
@@ -37,9 +38,11 @@ export interface ResultCheckerOptions {
  */
 export class ResultChecker {
   private judgeProvider?: LLMJudgeProvider;
+  private allowTestCommands: boolean;
 
   constructor(options: ResultCheckerOptions = {}) {
     this.judgeProvider = options.judgeProvider;
+    this.allowTestCommands = options.allowTestCommands ?? false;
   }
 
   /**
@@ -48,7 +51,8 @@ export class ResultChecker {
   async validate(
     env: EvalEnvironment,
     expected: ExpectedOutput,
-    task: EvalTask
+    task: EvalTask,
+    stdout = ""
   ): Promise<CheckResult> {
     const details: CheckDetail[] = [];
     const errors: string[] = [];
@@ -116,23 +120,17 @@ export class ResultChecker {
       }
     }
 
-    // Check stdout (if provided)
-    if (expected.stdout && expected.stdout.length > 0) {
-      // Note: stdout checking requires captured output from agent run
-      // This would be passed in separately - for now, mark as unimplemented
-      details.push({
-        type: "stdout",
-        name: "stdout check",
-        rawScore: 0,
-        weight: 1.0,
-        pass: false,
-        message: "Stdout checking not yet implemented in harness",
-      });
+    for (const fragment of expected.stdout ?? []) {
+      const pass = stdout.includes(fragment);
+      details.push({ type: "stdout", name: fragment, rawScore: pass ? 1 : 0, weight: 1, pass });
+      if (!pass) errors.push(`Missing output: ${fragment}`);
     }
 
     // Run test command
     if (expected.testCommand) {
-      const testResult = await this.runTestCommand(expected.testCommand, env.workingDir);
+      const testResult = this.allowTestCommands
+        ? await this.runTestCommand(expected.testCommand, env.workingDir, task.timeout ?? 60000)
+        : { pass: false, message: "Host test commands require --allow-test-command" };
       details.push({
         type: "test",
         name: expected.testCommand,
@@ -147,7 +145,7 @@ export class ResultChecker {
     }
 
     // LLM-as-Judge evaluation (V3: includes task.prompt)
-    if (expected.llmJudge && this.judgeProvider) {
+    if (expected.llmJudge) {
       const judgeResult = await this.runLLMJudge(env, expected.llmJudge, task);
       details.push(judgeResult);
       if (!judgeResult.pass) {
@@ -166,7 +164,11 @@ export class ResultChecker {
 
     return {
       score,
-      pass: score >= threshold,
+      pass:
+        totalWeight > 0 &&
+        score >= threshold &&
+        (!expected.llmJudge || !!this.judgeProvider) &&
+        (!expected.testCommand || this.allowTestCommands),
       details,
       errors,
       filesChecked: expected.files?.length ?? 0,
@@ -325,25 +327,25 @@ Respond in JSON: { "score": 0.X, "reasoning": "..." }`;
    */
   private async runTestCommand(
     command: string,
-    cwd: string
+    cwd: string,
+    timeout: number
   ): Promise<{ pass: boolean; message?: string }> {
-    const { exec } = await import("node:child_process");
-    const { promisify } = await import("node:util");
-    const execAsync = promisify(exec);
-
+    const { executeShell } = await import("@vellum/core");
+    const abort = new AbortController();
+    const cancel = () => abort.abort();
+    process.once("SIGINT", cancel);
+    process.once("SIGTERM", cancel);
     try {
-      const { stdout } = await execAsync(command, {
-        cwd,
-        timeout: 60000, // 60 second timeout
-        maxBuffer: 1024 * 1024 * 10, // 10MB buffer
-      });
-      return { pass: true, message: stdout || undefined };
-    } catch (error: unknown) {
-      const err = error as { code?: number; stderr?: string; message?: string };
+      const result = await executeShell(command, { cwd, timeout, abortSignal: abort.signal });
       return {
-        pass: false,
-        message: err.stderr || err.message || "Unknown error",
+        pass: result.exitCode === 0 && !result.killed,
+        message: result.killed
+          ? "Test command interrupted or timed out"
+          : result.stderr || result.stdout || undefined,
       };
+    } finally {
+      process.removeListener("SIGINT", cancel);
+      process.removeListener("SIGTERM", cancel);
     }
   }
 

@@ -37,6 +37,10 @@ Inside Vellum, `/mode` shows the current workflow; `/orch` or Alt+0 returns to t
 personal assistant. Permissions can be set explicitly at startup. `--full-auto`
 changes approval behavior without silently changing the chosen workflow.
 
+## Evaluation
+
+`vellum eval` runs each trial in a temporary workspace using the headless agent and the selected provider. Use `--runs 1` for a single attempt, and `--report report.json` to save results. The three bundled coding tasks use Node's built-in test runner. To execute a trusted fixture's test command on the host, pass `--allow-test-command`. Normal agent tool approval remains in effect. `--mock` exercises the grading pipeline without contacting a provider.
+
 ## Existing sessions and scripts
 
 The old workflows remain explicit compatibility overrides:

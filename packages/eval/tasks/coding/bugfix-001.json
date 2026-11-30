@@ -12,7 +12,7 @@
     },
     {
       "path": "src/utils.test.ts",
-      "content": "import { processItems } from './utils';\nimport { vi, test, expect } from 'vitest';\n\ntest('processes all items', () => {\n  const spy = vi.spyOn(console, 'log');\n  processItems(['a', 'b', 'c']);\n  expect(spy).toHaveBeenCalledTimes(3);\n});"
+      "content": "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { processItems } from './utils.ts';\n\ntest('processes every item once in order', (t) => {\n  const log = t.mock.method(console, 'log', () => {});\n  processItems(['a', 'b', 'c']);\n  assert.deepEqual(log.mock.calls.map(call => call.arguments[0]), ['a', 'b', 'c']);\n});"
     }
   ],
   "expected": {
@@ -24,7 +24,7 @@
         "weight": 1.0
       }
     ],
-    "testCommand": "npx vitest run src/utils.test.ts --reporter=dot"
+    "testCommand": "node --test src/utils.test.ts"
   },
   "timeout": 60000,
   "tags": ["typescript", "arrays", "loops"],
