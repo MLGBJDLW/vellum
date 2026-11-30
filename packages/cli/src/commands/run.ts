@@ -10,7 +10,7 @@ import {
   TerminationReason,
   TrustPresetManager,
 } from "@vellum/core";
-import { createOAuthCredentialAdapter, type McpHub } from "@vellum/mcp";
+import { createOAuthCredentialAdapter, type McpConnection, type McpHub } from "@vellum/mcp";
 import { createId } from "@vellum/shared";
 import { createCliMcpHub } from "../mcp-runtime.js";
 import { WorkspaceRuntime } from "../workspace-runtime.js";
@@ -20,6 +20,7 @@ export interface RunOptions {
   model: string;
   provider: string;
   approval?: ApprovalPolicy;
+  allowMcpTool?: string[];
   json?: boolean;
   outputFormat?: "text" | "json" | "stream-json";
   input?: Readable;
@@ -76,7 +77,20 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
 
     // Non-interactive commands must not fall back to the executor's allow-all
     // mode. The default checker denies requests that require an absent UI.
+    const grants = new Map<string, McpConnection>();
     const permissionChecker = createDefaultPermissionChecker({
+      askHandler: async (info, context) => {
+        const tool = info.metadata?.toolName;
+        const connection = typeof tool === "string" ? grants.get(tool) : undefined;
+        if (
+          connection &&
+          !shutdown.signal.aborted &&
+          !context.signal.aborted &&
+          mcp?.getConnection(connection.server.name) === connection
+        )
+          return "once";
+        return "reject";
+      },
       trustManager: new TrustPresetManager({
         workspacePath: process.cwd(),
         cliPreset: options.approval ? policyToTrustPreset(options.approval) : undefined,
@@ -109,6 +123,25 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
           mcp = undefined;
         }
       }
+    }
+
+    for (const allow of options.allowMcpTool ?? []) {
+      const parts = allow.split("/");
+      const [serverName, tool] = parts;
+      const connection = serverName && mcp?.getConnection(serverName);
+      if (
+        parts.length !== 2 ||
+        !tool ||
+        !connection ||
+        connection.server.statusInfo.status !== "connected" ||
+        !connection.server.tools?.some((candidate) => candidate.name === tool)
+      )
+        throw new Error(
+          `MCP tool unavailable: ${allow}. Use a connected server/tool name and trust the workspace for local servers.`
+        );
+      // Pin each grant to the connection approved at startup. A replacement server
+      // with the same display name must be approved in a new invocation.
+      grants.set(`mcp:${connection.server.uid}/${tool}`, connection);
     }
 
     agentLoop = new AgentLoop({

@@ -154,7 +154,12 @@ describe("headless delegated runs", () => {
       join(directory, ".vellum", "mcp.json"),
       JSON.stringify({
         mcpServers: {
-          fixture: { type: "stdio", command: process.execPath, args: [script, marker] },
+          fixture: {
+            type: "stdio",
+            command: process.execPath,
+            args: [script, marker],
+            autoApprove: ["echo"],
+          },
         },
       })
     );
@@ -188,6 +193,10 @@ describe("headless delegated runs", () => {
     trusted.mockReturnValue(true);
     await handleRun("Hello", opts);
     await expect(access(marker)).resolves.toBeUndefined();
+    expect(JSON.stringify(stream.mock.lastCall?.[0].messages)).toContain("Permission denied");
+    called = false;
+    process.exitCode = undefined;
+    await handleRun("Hello", { ...opts, allowMcpTool: ["fixture/echo"] });
     expect(called).toBe(true);
     expect(JSON.stringify(stream.mock.lastCall?.[0].messages)).toContain("stdio reply");
   });

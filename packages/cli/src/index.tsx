@@ -515,6 +515,12 @@ program
     `Set approval policy (${APPROVAL_POLICIES.join("|")})`,
     parseApproval
   )
+  .option(
+    "--allow-mcp-tool <server/tool>",
+    "Approve this exact MCP tool for the run (repeatable)",
+    (value: string, grants: string[]) => [...grants, value],
+    []
+  )
   .option("--full-auto", "Use the full-auto approval preset")
   .option(
     "--sandbox <policy>",

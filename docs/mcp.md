@@ -27,6 +27,8 @@ MCP servers are configured in `~/.vellum/mcp.json`:
 
 Both `vellum chat` and `vellum run` discover configured tools. Use `/trust` in a workspace to allow local stdio server processes and merge the project's `.vellum/mcp.json` with user settings. An untrusted workspace can use remote servers from user settings. Chat refreshes its connections when workspace trust changes.
 
+Headless runs accept explicit per-tool approval. For example, `vellum run --allow-mcp-tool tracker/list_issues "Summarize the open issues"` allows calls to the `list_issues` tool from the connected `tracker` server. Repeat the option to authorize additional tools. A reconnect requires a new run for renewed approval.
+
 ## Adding Servers
 
 ### Basic Server Configuration
