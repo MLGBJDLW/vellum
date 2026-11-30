@@ -63,13 +63,13 @@ describe("SmartEditEngine", () => {
       expect(result.strategy).toBe("llm");
     });
 
-    it("should only replace first occurrence", () => {
+    it("rejects an ambiguous exact match", () => {
       const engine = createSmartEditEngine({ strategies: ["exact"] });
 
       const result = engine.apply("abc abc abc", "abc", "xyz");
 
-      expect(result.success).toBe(true);
-      expect(result.output).toBe("xyz abc abc");
+      expect(result.success).toBe(false);
+      expect(result.output).toBe("abc abc abc");
     });
 
     it("should preserve position metadata", () => {

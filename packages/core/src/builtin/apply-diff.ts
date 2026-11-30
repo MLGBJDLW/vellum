@@ -68,7 +68,7 @@ export interface ApplyDiffOutput {
  */
 export function parseUnifiedDiff(diff: string): DiffHunk[] {
   const hunks: DiffHunk[] = [];
-  const lines = diff.split("\n");
+  const lines = diff.split(/\r?\n/);
 
   // Regular expression to match hunk headers: @@ -1,3 +1,4 @@
   const hunkHeaderRegex = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/;
@@ -298,7 +298,7 @@ export const applyDiffTool = defineTool({
         }
       }
 
-      let lines = content.split("\n");
+      let lines = content.split(/\r?\n/);
       let linesAdded = 0;
       let linesRemoved = 0;
 
@@ -334,7 +334,9 @@ export const applyDiffTool = defineTool({
       await mkdir(parentDir, { recursive: true });
 
       // Write the patched content
-      await writeFile(resolvedPath, lines.join("\n"), { encoding: "utf-8" });
+      await writeFile(resolvedPath, lines.join(content.includes("\r\n") ? "\r\n" : "\n"), {
+        encoding: "utf-8",
+      });
 
       return ok({
         path: resolvedPath,

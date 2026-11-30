@@ -254,7 +254,7 @@ const b = 20;
       }
     });
 
-    it("should report partial failures", async () => {
+    it("leaves the file untouched when a later block fails", async () => {
       vi.mocked(fs.readFile).mockResolvedValue("const a = 1;");
       vi.mocked(fs.mkdir).mockResolvedValue(undefined);
       vi.mocked(fs.writeFile).mockResolvedValue(undefined);
@@ -273,12 +273,9 @@ replacement
 
       const result = await applyPatchTool.execute({ path: "file.ts", patch }, mockContext);
 
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.output.appliedCount).toBe(1);
-        expect(result.output.totalCount).toBe(2);
-        expect(result.output.failures).toHaveLength(1);
-      }
+      expect(result.success).toBe(false);
+      expect(fs.writeFile).not.toHaveBeenCalled();
+      if (!result.success) expect(result.error).toContain("Block 2");
     });
 
     it("should fail when no valid blocks found", async () => {
