@@ -562,7 +562,7 @@ export class GitSnapshotService implements IGitSnapshotService {
         }
       };
 
-      // Copy input before the first await so a caller cannot swap a validated path.
+      // Snapshot the input before validation so a caller cannot swap a validated path.
       const files = patches.files.map(({ type, path, oldPath }) => ({ type, path, oldPath }));
       for (const file of files) {
         await validateFile(file.path);

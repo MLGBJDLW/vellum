@@ -497,7 +497,9 @@ describe("GitOperations", () => {
   // ===========================================================================
 
   describe("checkoutFile()", () => {
-    beforeEach(() => mockGit.raw.mockResolvedValue("blob\n"));
+    beforeEach(() => {
+      mockGit.raw.mockResolvedValue("blob\n");
+    });
 
     it("should call git checkout with correct args", async () => {
       const hash = "t".repeat(40);
