@@ -5,6 +5,7 @@ import {
   type AgentLoopConfig,
   createAgentFactory,
   getToolEventBus,
+  PathTrustManager,
   UnifiedToolContainer,
 } from "@vellum/core";
 import { createLspTools, LspHub } from "@vellum/lsp";
@@ -79,11 +80,17 @@ export class WorkspaceRuntime {
         cwd,
         eventBus: getToolEventBus(),
         permissionChecker: this.options.getPermissionChecker?.(),
+        executorConfig: {
+          fileDiagnostics: async (path, before, after) =>
+            hub?.diagnosticsAfterWrite(path, before, after),
+        },
       });
       container.registerBuiltins();
       hub = new LspHub({
         getGlobalConfigPath: async () => join(homedir(), ".vellum", "lsp.json"),
         getProjectConfigPath: async () => join(cwd, ".vellum", "lsp.json"),
+        canStartServer: () =>
+          process.cwd() === cwd && PathTrustManager.getInstance().isTrusted(cwd),
         autoInstall: "never",
         idleTimeoutMs: 300000,
         maxRestartAttempts: 3,

@@ -392,6 +392,8 @@ export const SHELL_TIMEOUT_MS = CONFIG_DEFAULTS.timeouts.shell;
  * Configuration for ToolExecutor.
  */
 export interface ToolExecutorConfig {
+  /** Optional workspace language service for feedback on completed text edits. */
+  fileDiagnostics?: (path: string, before: string | undefined, after: string) => Promise<unknown>;
   /**
    * Optional permission checker for tool execution.
    * If not provided and useDefaultPermissionChecker is false,
@@ -492,6 +494,7 @@ export interface ToolExecutorConfig {
  * ```
  */
 export class ToolExecutor {
+  private readonly fileDiagnostics: ToolExecutorConfig["fileDiagnostics"];
   /** Tool registry (lowercase name -> tool) */
   // biome-ignore lint/suspicious/noExplicitAny: Tools have varying input/output types
   private readonly tools = new Map<string, Tool<z.ZodType, any>>();
@@ -530,6 +533,7 @@ export class ToolExecutor {
   private enterpriseLogger?: Logger;
 
   constructor(config: ToolExecutorConfig = {}) {
+    this.fileDiagnostics = config.fileDiagnostics;
     // T035: Use default permission checker if requested and no explicit checker provided
     if (config.permissionChecker) {
       this.permissionChecker = config.permissionChecker;
@@ -825,14 +829,39 @@ export class ToolExecutor {
       }
     }
 
+    const reports: Promise<unknown>[] = [];
+    const diagnose = this.fileDiagnostics;
+    const executionContext =
+      diagnose && tool.definition.kind === "write"
+        ? {
+            ...context,
+            onFileWritten(path: string, before: string | undefined, after: string) {
+              if (before !== after) {
+                reports.push(
+                  Promise.resolve()
+                    .then(() => diagnose(path, before, after))
+                    .catch(() => undefined)
+                );
+              }
+            },
+          }
+        : context;
     const executionResult = await this.executeWithTimeoutAndAbort(
       tool,
       parseResult.data,
-      context,
+      executionContext,
       startedAt,
       timeout,
       abortSignal
     );
+    // An optional diagnostic timeout must never make a completed write look like a failure.
+    if (reports.length && executionResult.result.success && !abortSignal?.aborted) {
+      const feedback = (await Promise.all(reports)).filter(Boolean);
+      const output = executionResult.result.output;
+      if (feedback.length && output && typeof output === "object") {
+        executionResult.result = { success: true, output: { ...output, lspDiagnostics: feedback } };
+      }
+    }
 
     // T024: Detect changed files if we have a pre-tool snapshot
     if (preToolSnapshot && this.gitSnapshotService) {

@@ -2,7 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createMessageConnection, type MessageConnection } from "vscode-jsonrpc";
 import { StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
 import type {
@@ -191,11 +191,14 @@ export class LanguageClient implements LspConnection {
   }
 
   async touchFile(filePath: string): Promise<void> {
+    this.syncDocument(filePath, await readFile(filePath, "utf-8"));
+  }
+
+  private syncDocument(filePath: string, text: string): number {
     this.ensureReady();
-    const uri = pathToFileURL(filePath).toString();
-    const text = await readFile(filePath, "utf-8");
+    const uri = documentUri(filePath);
     const digest = createHash("sha256").update(text).digest("hex");
-    if (this.fileHashes.get(uri) === digest) return;
+    if (this.fileHashes.get(uri) === digest) return this.openFiles.get(uri) ?? 0;
     const version = (this.openFiles.get(uri) ?? 0) + 1;
     this.diagnosticsCache.delete(uri);
 
@@ -217,11 +220,51 @@ export class LanguageClient implements LspConnection {
 
     this.openFiles.set(uri, version);
     this.fileHashes.set(uri, digest);
+    return version;
+  }
+
+  /** Only compare against diagnostics published for the exact pre-edit text. */
+  async errorsAfterWrite(filePath: string, before: string | undefined, after: string) {
+    const uri = documentUri(filePath);
+    const baseline =
+      before === undefined
+        ? []
+        : this.fileHashes.get(uri) === createHash("sha256").update(before).digest("hex")
+          ? this.diagnosticsCache.get(uri)
+          : undefined;
+    const version = this.syncDocument(filePath, after);
+    const diagnostics = await this.waitForDiagnostics(filePath, 500);
+    if (this.openFiles.get(uri) !== version) return [];
+    // Ignore line shifts. A multiset still captures repeated occurrences of the same error.
+    const key = (item: Diagnostic) => JSON.stringify([item.source, item.code, item.message]);
+    const previous = new Map<string, number>();
+    for (const item of baseline ?? []) {
+      if (item.severity === 1) previous.set(key(item), (previous.get(key(item)) ?? 0) + 1);
+    }
+    return diagnostics.flatMap((item) => {
+      if (item.severity !== 1) return [];
+      const id = key(item);
+      const count = previous.get(id) ?? 0;
+      if (count) {
+        previous.set(id, count - 1);
+        return [];
+      }
+      return [
+        {
+          status: baseline ? ("new" as const) : ("current" as const),
+          line: item.range.start.line + 1,
+          column: item.range.start.character + 1,
+          source: item.source ?? this.serverId,
+          code: item.code,
+          message: item.message,
+        },
+      ];
+    });
   }
 
   async closeFile(filePath: string): Promise<void> {
     this.ensureReady();
-    const uri = pathToFileURL(filePath).toString();
+    const uri = documentUri(filePath);
     if (this.openFiles.has(uri)) {
       this.rpcConnection.sendNotification("textDocument/didClose", {
         textDocument: { uri },
@@ -234,7 +277,7 @@ export class LanguageClient implements LspConnection {
 
   async waitForDiagnostics(filePath: string, timeoutMs = 3000): Promise<Diagnostic[]> {
     this.ensureReady();
-    const uri = pathToFileURL(filePath).toString();
+    const uri = documentUri(filePath);
     const cached = this.diagnosticsCache.get(uri);
     if (cached) return [...cached];
 
@@ -260,21 +303,21 @@ export class LanguageClient implements LspConnection {
 
   async hover(filePath: string, line: number, character: number): Promise<Hover | null> {
     return this.sendRequest("textDocument/hover", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
     });
   }
 
   async definition(filePath: string, line: number, character: number): Promise<Location[]> {
     return this.sendRequest("textDocument/definition", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
     });
   }
 
   async implementation(filePath: string, line: number, character: number): Promise<Location[]> {
     return this.sendRequest("textDocument/implementation", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
     });
   }
@@ -286,7 +329,7 @@ export class LanguageClient implements LspConnection {
     includeDeclaration = false
   ): Promise<Location[]> {
     return this.sendRequest("textDocument/references", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
       context: { includeDeclaration },
     });
@@ -294,7 +337,7 @@ export class LanguageClient implements LspConnection {
 
   async documentSymbol(filePath: string): Promise<DocumentSymbol[]> {
     return this.sendRequest("textDocument/documentSymbol", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
     });
   }
 
@@ -310,7 +353,7 @@ export class LanguageClient implements LspConnection {
     const items = await this.sendRequest<CallHierarchyItem[] | null>(
       "textDocument/prepareCallHierarchy",
       {
-        textDocument: { uri: pathToFileURL(filePath).toString() },
+        textDocument: { uri: documentUri(filePath) },
         position: { line, character },
       }
     );
@@ -329,7 +372,7 @@ export class LanguageClient implements LspConnection {
     const items = await this.sendRequest<CallHierarchyItem[] | null>(
       "textDocument/prepareCallHierarchy",
       {
-        textDocument: { uri: pathToFileURL(filePath).toString() },
+        textDocument: { uri: documentUri(filePath) },
         position: { line, character },
       }
     );
@@ -348,7 +391,7 @@ export class LanguageClient implements LspConnection {
     endChar: number
   ): Promise<CodeAction[]> {
     return this.sendRequest("textDocument/codeAction", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       range: {
         start: { line: startLine, character: startChar },
         end: { line: endLine, character: endChar },
@@ -359,7 +402,7 @@ export class LanguageClient implements LspConnection {
 
   async formatDocument(filePath: string): Promise<TextEdit[]> {
     return this.sendRequest("textDocument/formatting", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       options: { tabSize: 2, insertSpaces: true },
     });
   }
@@ -371,7 +414,7 @@ export class LanguageClient implements LspConnection {
     newName: string
   ): Promise<WorkspaceEdit | null> {
     return this.sendRequest("textDocument/rename", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
       newName,
     });
@@ -379,7 +422,7 @@ export class LanguageClient implements LspConnection {
 
   async completion(filePath: string, line: number, character: number): Promise<CompletionItem[]> {
     const result = await this.sendRequest("textDocument/completion", {
-      textDocument: { uri: pathToFileURL(filePath).toString() },
+      textDocument: { uri: documentUri(filePath) },
       position: { line, character },
     });
 
@@ -430,7 +473,7 @@ export class LanguageClient implements LspConnection {
       processId: process.pid,
       rootUri: this.options.rootUri,
       rootPath: this.options.rootPath,
-      capabilities: {},
+      capabilities: { textDocument: { publishDiagnostics: { versionSupport: true } } },
       initializationOptions: this.options.initializationOptions,
       workspaceFolders: [
         {
@@ -473,11 +516,22 @@ export class LanguageClient implements LspConnection {
 
   private bindNotifications(connection: MessageConnection): void {
     connection.onNotification("textDocument/publishDiagnostics", (params) => {
-      const { uri, diagnostics, version } = params as {
+      const {
+        uri: publishedUri,
+        diagnostics,
+        version,
+      } = params as {
         uri: string;
         diagnostics: Diagnostic[];
         version?: number;
       };
+      // VS Code based servers percent-encode and lowercase the Windows drive.
+      let uri: string;
+      try {
+        uri = documentUri(fileURLToPath(publishedUri));
+      } catch {
+        return;
+      }
       if (
         typeof version === "number" &&
         this.openFiles.has(uri) &&
@@ -558,6 +612,13 @@ export class LanguageClient implements LspConnection {
       throw error;
     }
   }
+}
+
+function documentUri(filePath: string): string {
+  const uri = pathToFileURL(filePath).toString();
+  return process.platform === "win32"
+    ? uri.replace(/^file:\/\/\/([a-z]):/i, (_, drive: string) => `file:///${drive.toUpperCase()}:`)
+    : uri;
 }
 
 function guessLanguageId(filePath: string): string {

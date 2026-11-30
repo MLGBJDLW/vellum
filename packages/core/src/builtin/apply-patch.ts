@@ -218,7 +218,7 @@ export const applyPatchTool = defineTool({
     try {
       // Read the current file content
       let content: string;
-      let oldContent = "";
+      let oldContent: string | undefined;
       try {
         content = await readFile(resolvedPath, { encoding: "utf-8" });
         oldContent = content;
@@ -245,12 +245,20 @@ export const applyPatchTool = defineTool({
       if (ctx.abortSignal.aborted) return fail("Operation was cancelled");
       await mkdir(dirname(resolvedPath), { recursive: true });
       await writeFile(resolvedPath, content, { encoding: "utf-8" });
+      ctx.onFileWritten?.(resolvedPath, oldContent, content);
 
       const relativePath = relative(ctx.workingDir, resolvedPath);
-      const diff = createTwoFilesPatch(relativePath, relativePath, oldContent, content, "", "");
+      const diff = createTwoFilesPatch(
+        relativePath,
+        relativePath,
+        oldContent ?? "",
+        content,
+        "",
+        ""
+      );
       let additions = 0;
       let deletions = 0;
-      for (const change of diffLines(oldContent, content)) {
+      for (const change of diffLines(oldContent ?? "", content)) {
         if (change.added) additions += change.count ?? 0;
         if (change.removed) deletions += change.count ?? 0;
       }

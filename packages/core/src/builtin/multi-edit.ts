@@ -288,6 +288,7 @@ export const multiEditTool = defineTool({
       // Write if not dry run
       if (!input.dryRun) {
         await writeFile(resolvedPath, newContent, { encoding: "utf-8" });
+        ctx.onFileWritten?.(resolvedPath, content, newContent);
       }
 
       return ok({
