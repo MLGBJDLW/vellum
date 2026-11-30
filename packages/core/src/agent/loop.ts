@@ -17,6 +17,7 @@ import type { OrchestratorCore } from "../agents/orchestrator/core.js";
 import type { SubsessionManager } from "../agents/session/subsession-manager.js";
 import type { UserPromptSignal } from "../builtin/ask-followup.js";
 import type { AttemptCompletionOutput } from "../builtin/attempt-completion.js";
+import { cleanupBrowser } from "../builtin/browser.js";
 import type { DelegateAgentSignal } from "../builtin/delegate-agent.js";
 import { SessionAgentsIntegration } from "../context/agents/session-integration.js";
 import { type EvidencePack, EvidencePackSystem } from "../context/evidence/index.js";
@@ -888,6 +889,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       throw new Error("Finish or stop the current task before switching sessions");
     }
     this.clearDelegations();
+    if (this.config.sessionId !== sessionId) void cleanupBrowser(this.config.sessionId);
     this.config.sessionId = sessionId;
     this.messages = [...messages];
     this.pendingSteering = [];
@@ -3553,10 +3555,13 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     this.emit("complete");
 
     // A stopped turn can resume in the same workspace with its rules intact.
-    if (options?.closeSession && this.agentsIntegration) {
-      return this.agentsIntegration.dispose().catch((error) => {
-        this.logger?.warn("Error disposing AGENTS.md integration", { error });
-      });
+    if (options?.closeSession) {
+      return Promise.all([
+        cleanupBrowser(this.config.sessionId),
+        this.agentsIntegration?.dispose().catch((error) => {
+          this.logger?.warn("Error disposing AGENTS.md integration", { error });
+        }),
+      ]).then(() => {});
     }
     return Promise.resolve();
   }

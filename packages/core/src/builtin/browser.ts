@@ -117,10 +117,19 @@ async function loadPlaywright(): Promise<PlaywrightModule | null> {
 async function getPage(sessionId: string, playwright: PlaywrightModule): Promise<Page> {
   const existing = pages.get(sessionId);
   if (existing && !existing.isClosed()) return existing;
-  browserPromise ??= playwright.chromium.launch({ headless: true }).catch((error: unknown) => {
-    browserPromise = undefined;
-    throw error;
-  });
+  browserPromise ??= playwright.chromium
+    .launch({ headless: true })
+    .then((browser: Browser) => {
+      const current = browserPromise;
+      browser.once("disconnected", () => {
+        if (browserPromise === current) browserPromise = undefined;
+      });
+      return browser;
+    })
+    .catch((error: unknown) => {
+      browserPromise = undefined;
+      throw error;
+    });
   const browser = await browserPromise;
   if (!browser) throw new Error("Failed to initialize browser");
   const page = await browser.newPage();
@@ -321,8 +330,18 @@ async function runBrowserAction(
     );
   }
 
+  const timeout = input.timeout ?? 30000;
+  const signal = AbortSignal.any([ctx.abortSignal, AbortSignal.timeout(timeout)]);
+  const stop = () => {
+    void closeSession(ctx.sessionId);
+  };
   try {
     const page = await getPage(ctx.sessionId, playwright);
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) {
+      await closeSession(ctx.sessionId);
+      signal.throwIfAborted();
+    }
     page.setDefaultTimeout(input.timeout ?? 30000);
     switch (input.action) {
       case "navigate":
@@ -339,7 +358,11 @@ async function runBrowserAction(
         return fail(`Unknown action: ${input.action}`);
     }
   } catch (error) {
+    if (signal.aborted)
+      return fail(ctx.abortSignal.aborted ? "Operation was cancelled" : "Browser action timed out");
     return handleBrowserError(error, input.action);
+  } finally {
+    signal.removeEventListener("abort", stop);
   }
 }
 
@@ -397,11 +420,7 @@ export const browserTool = defineTool({
       return await action;
     } finally {
       if (pending.get(ctx.sessionId) === action) pending.delete(ctx.sessionId);
-      if (!pending.size && !pages.size && browserPromise) {
-        const browser = browserPromise;
-        browserPromise = undefined;
-        await browser.then((instance) => instance.close()).catch(() => {});
-      }
+      await closeIdleBrowser();
     }
   },
 
@@ -411,14 +430,20 @@ export const browserTool = defineTool({
   },
 });
 
-/**
- * Clean up browser resources
- * Call this when shutting down the application
- */
-export async function cleanupBrowser(): Promise<void> {
-  await Promise.allSettled([...pending.values()]);
-  await Promise.all([...pages.keys()].map(closeSession));
+async function closeIdleBrowser(): Promise<void> {
+  if (pending.size || pages.size || !browserPromise) return;
   const browser = browserPromise;
   browserPromise = undefined;
-  await browser?.then((instance) => instance.close()).catch(() => {});
+  await browser.then((instance) => instance.close()).catch(() => {});
+}
+
+/** Release an agent's browser context, or all contexts on application shutdown. */
+export async function cleanupBrowser(sessionId?: string): Promise<void> {
+  if (sessionId !== undefined) {
+    await closeSession(sessionId);
+  } else {
+    await Promise.allSettled([...pending.values()]);
+    await Promise.all([...pages.keys()].map(closeSession));
+  }
+  await closeIdleBrowser();
 }
