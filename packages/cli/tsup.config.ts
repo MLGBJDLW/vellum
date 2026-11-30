@@ -35,15 +35,7 @@ export default defineConfig({
   },
 
   // Bundle ALL workspace packages into the CLI
-  noExternal: [
-    "@vellum/core",
-    "@vellum/lsp",
-    "@vellum/mcp",
-    "@vellum/plugin",
-    "@vellum/provider",
-    "@vellum/sandbox",
-    "@vellum/shared",
-  ],
+  noExternal: [/^@vellum\//],
 
   // Keep native modules and large SDKs external
   external: [
