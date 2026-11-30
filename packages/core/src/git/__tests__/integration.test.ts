@@ -206,6 +206,27 @@ describe("GitSnapshotService Integration", { timeout: 60000 }, () => {
     expect(await fs.readFile(path.join(tempDir, ".git", "index"))).toEqual(before);
   });
 
+  it("scopes checkpoints to the requested directory of a linked worktree", async () => {
+    const linked = await fs.mkdtemp(path.join(os.tmpdir(), "vellum-linked-worktree-"));
+    try {
+      await git.raw(["worktree", "add", "--detach", linked, "HEAD"]);
+      const linkedGit = simpleGit(linked);
+      await createFile(linked, "root-only.txt", "staged");
+      await linkedGit.add("root-only.txt");
+      await createFile(linked, "nested/only.txt", "workspace");
+      const before = await linkedGit.raw(["ls-files", "--stage"]);
+      const nested = new GitOperations(path.join(linked, "nested"));
+      expect((await nested.stageAll()).ok).toBe(true);
+      const tree = await nested.writeTree();
+      if (!tree.ok) throw tree.error;
+      expect(await linkedGit.raw(["ls-tree", "--name-only", tree.value])).toBe("only.txt");
+      expect(await linkedGit.raw(["ls-files", "--stage"])).toBe(before);
+    } finally {
+      await git.raw(["worktree", "remove", "--force", linked]).catch(() => {});
+      await removeTempDir(linked);
+    }
+  });
+
   describe("patch()", () => {
     it("compares a snapshot tree with the latest private index", async () => {
       // Create initial file and snapshot

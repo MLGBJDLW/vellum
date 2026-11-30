@@ -393,7 +393,6 @@ async function searchFile(
       }
     }
 
-
     // Add best matches from this file
     for (const { index, score, matched } of lineScores) {
       // Get context
@@ -549,10 +548,9 @@ export const codebaseSearchTool = defineTool({
       const results: CodebaseSearchResult[] = [];
       const filesSearched = { count: 0 };
 
-  
-      const terms = tokens.map(token => ({
+      const terms = tokens.map((token) => ({
         token,
-        boundary: new RegExp(`\\b${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i")
+        boundary: new RegExp(`\\b${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i"),
       }));
       const ignore = new IgnoreManager(ctx.workingDir, { respectGitignore: true });
       await ignore.load();
