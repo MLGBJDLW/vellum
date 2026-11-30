@@ -219,7 +219,9 @@ describe("GitSnapshotService Integration", { timeout: 60000 }, () => {
       expect((await nested.stageAll()).ok).toBe(true);
       const tree = await nested.writeTree();
       if (!tree.ok) throw tree.error;
-      expect(await linkedGit.raw(["ls-tree", "--name-only", tree.value])).toBe("only.txt");
+      expect((await linkedGit.raw(["ls-tree", "--name-only", tree.value])).trimEnd()).toBe(
+        "only.txt"
+      );
       expect(await linkedGit.raw(["ls-files", "--stage"])).toBe(before);
     } finally {
       await git.raw(["worktree", "remove", "--force", linked]).catch(() => {});
