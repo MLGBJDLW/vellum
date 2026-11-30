@@ -113,16 +113,21 @@ export class AgentContextManager {
       return null;
     }
 
-    const messages = this.getMessages();
+    const messages = this.getMessages().slice();
     this.logger?.debug("Manual context compaction requested", {
       currentMessageCount: messages.length,
     });
 
-    const result = await this.contextIntegration.beforeApiCall(messages);
+    const { history, ...result } = await this.contextIntegration.beforeApiCall(messages);
 
     if (result.modified) {
       // Update internal messages with compacted version
-      this.setMessages(result.messages);
+      const live = this.getMessages();
+      if (messages.every((msg, index) => live[index] === msg)) {
+        this.setMessages([...(history ?? result.messages), ...live.slice(messages.length)]);
+      } else {
+        return { ...result, modified: false };
+      }
       this.emitContextManaged(result);
 
       this.logger?.info("Context compacted successfully", {

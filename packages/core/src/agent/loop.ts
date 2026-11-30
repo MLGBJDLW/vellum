@@ -57,7 +57,8 @@ import {
   ToolExecutor,
   ToolNotFoundError,
 } from "../tool/index.js";
-import { getToolsForMode } from "../tool/mode-filter.js";
+import { getToolsForMode, isToolAllowedForMode } from "../tool/mode-filter.js";
+import { getToolInputSchema } from "../tool/schema.js";
 import type { ToolContext } from "../types/tool.js";
 import { CancellationToken } from "./cancellation.js";
 import { codeModeSurface, runCodeCell, type ToolMode } from "./code-mode.js";
@@ -86,6 +87,7 @@ import type {
   StreamingLoopDetector,
   StreamingLoopResult,
 } from "./streaming-loop-detector.js";
+import { summarizeHistory } from "./summary-client.js";
 import {
   type TerminationChecker,
   type TerminationContext,
@@ -139,6 +141,8 @@ export interface AgentLoopConfig {
   toolMode?: ToolMode;
   /** Available tools for the agent */
   tools?: ToolDefinition[];
+  /** Include workspace MCP tools as servers connect and disconnect. */
+  includeMcpTools?: boolean;
   /** Tool executor for running tools (T014) */
   toolExecutor?: ToolExecutor;
   /** Permission checker for tool authorization (T015) */
@@ -547,6 +551,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
 
   /** Evidence Pack System for intelligent context gathering */
   private evidencePackSystem?: EvidencePackSystem;
+  private evidenceCache?: { user: SessionMessage; system: EvidencePackSystem; section: string };
 
   constructor(config: AgentLoopConfig) {
     super();
@@ -738,7 +743,32 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     if (config.contextManagement?.enabled) {
       this.contextIntegration = createContextIntegrationFromLoopConfig(
         config.model,
-        config.contextManagement,
+        {
+          ...config.contextManagement,
+          compressionClient: config.contextManagement.compressionClient ?? {
+            summarize: async (messages, prompt) => {
+              const signal = this.abortController?.signal ?? this.cancellation.signal;
+              const budget = this.config.sessionBudget;
+              const stop = await (budget
+                ? budget.beforeRequest(signal)
+                : this.reserveSessionRequest(signal));
+              if (stop) {
+                this.recordBudgetStop(stop);
+                throw new Error(`Context summary stopped: ${stop}`);
+              }
+              const { providerType, model, sessionId } = this.config;
+              return summarizeHistory(
+                messages,
+                prompt,
+                { providerType, model, sessionId, signal },
+                (usage) => {
+                  if (budget) budget.recordUsage(usage, { providerType, model });
+                  else this.recordDelegatedUsage(usage, { providerType, model });
+                }
+              );
+            },
+          },
+        },
         this.logger,
         config.providerType
       );
@@ -1171,7 +1201,20 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     const currentMode =
       this.modeManager?.getCurrentMode() ??
       ("codingMode" in this.config.mode ? this.config.mode.codingMode : undefined);
-    const configuredTools = this.config.tools.filter(
+    const tools = this.config.includeMcpTools
+      ? [
+          ...this.config.tools.filter((tool) => !tool.name.startsWith("mcp:")),
+          ...this.toolExecutor
+            .listTools()
+            .filter(({ definition }) => definition.kind === "mcp" && definition.enabled !== false)
+            .map(({ definition }) => ({
+              name: definition.name,
+              description: definition.description,
+              inputSchema: getToolInputSchema(definition),
+            })),
+        ]
+      : this.config.tools;
+    const configuredTools = tools.filter(
       (tool) =>
         (tool.name !== "switch_workspace" ||
           (!!this.config.prepareWorkspace &&
@@ -1193,23 +1236,11 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     const allowedToolNames = new Set(getToolsForMode(managedMode, { interactive }));
 
     // Filter tools by allowed names and session capabilities
-    const filtered = configuredTools.filter((tool) => {
-      if (!allowedToolNames.has(tool.name)) {
-        return false;
-      }
-
-      return true;
-    });
-
-    // Log if tools were filtered
-    if (filtered.length !== this.config.tools.length) {
-      this.logger?.debug("Tools filtered by mode", {
-        mode: currentMode,
-        totalTools: this.config.tools.length,
-        allowedTools: filtered.length,
-        filteredOut: this.config.tools.length - filtered.length,
-      });
-    }
+    const filtered = configuredTools.filter(
+      (tool) =>
+        allowedToolNames.has(tool.name) ||
+        (tool.name.startsWith("mcp:") && isToolAllowedForMode(tool.name, managedMode).allowed)
+    );
 
     return filtered;
   }
@@ -1667,15 +1698,29 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     // Build and inject evidence pack if available
     if (this.evidencePackSystem) {
       try {
-        const lastUserMessage = this.getLastUserMessageContent();
-        if (lastUserMessage) {
-          const pack = await this.evidencePackSystem.build({
-            userMessage: lastUserMessage,
-            workingSet: this.config.evidenceWorkingSet,
-          });
-          if (pack.evidence.length > 0) {
-            systemPrompt += this.formatEvidenceSection(pack);
+        let user: SessionMessage | undefined;
+        for (let i = this.messages.length - 1; i >= 0; i--) {
+          const message = this.messages[i];
+          if (message?.role === "user") {
+            user = message;
+            break;
           }
+        }
+        const text = user?.parts.find((part) => part.type === "text");
+        if (user && text?.type === "text" && text.text) {
+          const system = this.evidencePackSystem;
+          if (this.evidenceCache?.user !== user || this.evidenceCache.system !== system) {
+            const pack = await system.build({
+              userMessage: text.text,
+              workingSet: this.config.evidenceWorkingSet,
+            });
+            this.evidenceCache = {
+              user,
+              system,
+              section: pack.evidence.length ? this.formatEvidenceSection(pack) : "",
+            };
+          }
+          systemPrompt += this.evidenceCache.section;
         }
       } catch (error) {
         this.logger?.warn?.("Failed to build evidence pack", { error });
@@ -1683,25 +1728,6 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     }
 
     return systemPrompt;
-  }
-
-  /**
-   * Get the text content of the last user message
-   */
-  private getLastUserMessageContent(): string | undefined {
-    const userMessages = this.messages.filter((m) => m.role === "user");
-    const lastUserMsg = userMessages[userMessages.length - 1];
-    if (!lastUserMsg) return undefined;
-
-    // Extract text content from message parts
-    const { parts } = lastUserMsg;
-    if (Array.isArray(parts)) {
-      const textPart = parts.find((p) => p.type === "text");
-      if (textPart && textPart.type === "text") {
-        return textPart.text;
-      }
-    }
-    return undefined;
   }
 
   /**
@@ -1967,9 +1993,11 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       // Get effective thinking config (dynamic if getter provided, static otherwise)
       const effectiveThinking = this.getEffectiveThinkingConfig();
 
-      const reservedBudgetReason = await (this.config.sessionBudget
-        ? this.config.sessionBudget.beforeRequest(this.abortController.signal)
-        : this.reserveSessionRequest(this.abortController.signal));
+      const reservedBudgetReason =
+        this.budgetStopReason ??
+        (await (this.config.sessionBudget
+          ? this.config.sessionBudget.beforeRequest(this.abortController.signal)
+          : this.reserveSessionRequest(this.abortController.signal)));
       const budgetReason =
         reservedBudgetReason ??
         (this.cancellation.isCancelled ? TerminationReason.CANCELLED : undefined);
@@ -2427,6 +2455,9 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
 
       // Permission allowed - now we can emit toolStart and execute
       this.emit("toolStart", call.id, call.name, call.input);
+      // Read-only continuations reuse the evidence snapshot for this user turn.
+      if (this.toolExecutor.getTool(call.name)?.definition.kind !== "read")
+        this.evidenceCache = undefined;
       const executionResult = await this.toolExecutor.execute(
         call.name,
         call.input,

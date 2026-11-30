@@ -20,6 +20,7 @@ import {
   getEffectiveApiHistory,
   MessagePriority,
 } from "../context/index.js";
+import { estimateTokens } from "../context/sliding-window.js";
 import type { Logger } from "../logger/logger.js";
 import type { SessionMessage, SessionMessagePart } from "../session/index.js";
 
@@ -35,6 +36,8 @@ export interface ContextManageResult {
   tokenCount?: number;
   /** Managed session messages ready for API */
   messages: SessionMessage[];
+  /** Durable transcript retaining archived originals, when the effective history changed. */
+  history?: SessionMessage[];
   /** Current context state */
   state: ContextState;
   /** Actions taken during management */
@@ -328,9 +331,30 @@ export function createContextIntegration(config: ContextIntegrationConfig): Cont
   // Create manager only if enabled
   let manager: AutoContextManager | null = null;
   let currentState: ContextState = "healthy";
+  let selected = modelConfig(model, providerType);
 
   if (enabled) {
-    manager = new AutoContextManager(modelConfig(model, providerType));
+    manager = new AutoContextManager(selected);
+  }
+
+  const converted = new WeakMap<SessionMessage, ContextMessage>();
+  function convert(message: SessionMessage): ContextMessage {
+    const cached = converted.get(message);
+    if (cached) return cached;
+    const context = sessionToContext(message);
+    const counted = { ...context, tokens: estimateTokens(context) };
+    converted.set(message, counted);
+    return counted;
+  }
+
+  function visible(messages: SessionMessage[]): SessionMessage[] {
+    const active = messages.filter((message) => message.metadata.extra?._contextArchived !== true);
+    // Older saved transcripts use condenseParent links. Most live sessions only need the flag above.
+    if (!active.some((message) => message.metadata.extra?._context)) return active;
+    const visibleIds = new Set(
+      getEffectiveApiHistory(active.map(convert)).messages.map((message) => message.id)
+    );
+    return active.filter((message) => visibleIds.has(message.id));
   }
 
   return {
@@ -344,7 +368,8 @@ export function createContextIntegration(config: ContextIntegrationConfig): Cont
 
     updateModel(nextModel: string, nextProvider?: string): void {
       if (!enabled) return;
-      manager = new AutoContextManager(modelConfig(nextModel, nextProvider));
+      selected = modelConfig(nextModel, nextProvider);
+      manager = new AutoContextManager(selected);
       currentState = "healthy";
     },
 
@@ -361,7 +386,8 @@ export function createContextIntegration(config: ContextIntegrationConfig): Cont
 
       try {
         // Convert to context messages
-        const contextMessages = getEffectiveApiHistory(sessionsToContexts(messages)).messages;
+        const active = visible(messages);
+        const contextMessages = active.map(convert);
 
         // Run context management
         const result: AutoManageResult = await manager.manage(contextMessages);
@@ -380,13 +406,44 @@ export function createContextIntegration(config: ContextIntegrationConfig): Cont
         }
 
         // Convert back to session messages
-        const managedMessages = contextsToSessions(
-          getEffectiveApiHistory(result.messages).messages,
-          messages
-        );
+        if (!result.actions.length)
+          return {
+            messages: active,
+            tokenCount: result.tokenCount,
+            state: result.state,
+            actions: [],
+            modified: false,
+          };
+        const originalById = new Map(active.map((msg) => [msg.id, msg]));
+        const managedMessages = result.messages.map((context) => {
+          const original = originalById.get(context.id);
+          return original && convert(original) === context
+            ? original
+            : contextToSession(context, original);
+        });
+        // Keep the original chronology for session replay. Insert new summaries
+        // before the next retained message; exclude archived entries on the wire.
+        const nextById = new Map(managedMessages.map((msg, i) => [msg.id, i]));
+        const history: SessionMessage[] = [];
+        let cursor = 0;
+        for (const original of messages) {
+          const index = nextById.get(original.id);
+          if (index !== undefined) {
+            while (cursor <= index) history.push(managedMessages[cursor++] as SessionMessage);
+          } else if (original.metadata.extra?._contextArchived === true) history.push(original);
+          else
+            history.push({
+              ...original,
+              metadata: {
+                ...original.metadata,
+                extra: { ...original.metadata.extra, _contextArchived: true },
+              },
+            });
+        }
 
         return {
           messages: managedMessages,
+          history: history.concat(managedMessages.slice(cursor)),
           tokenCount: result.tokenCount,
           state: result.state,
           actions: [...result.actions],
@@ -409,10 +466,7 @@ export function createContextIntegration(config: ContextIntegrationConfig): Cont
         return messages;
       }
 
-      // Convert, filter, convert back
-      const contextMessages = sessionsToContexts(messages);
-      const filtered = getEffectiveApiHistory(contextMessages);
-      return contextsToSessions(filtered.messages, messages);
+      return visible(messages);
     },
 
     getState(): ContextState | null {
@@ -421,7 +475,7 @@ export function createContextIntegration(config: ContextIntegrationConfig): Cont
 
     reset(): void {
       currentState = "healthy";
-      // Note: AutoContextManager may need a reset method
+      if (enabled) manager = new AutoContextManager(selected);
     },
   };
 }

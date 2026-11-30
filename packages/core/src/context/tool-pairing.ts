@@ -375,17 +375,17 @@ export function areInSameToolPair(
  * ```
  */
 export function getLinkedIndices(analysis: ToolPairAnalysis, messageIndex: number): number[] {
-  const linkedSet = new Set<number>();
-
+  const uses = new Set<number>();
   for (const pair of analysis.pairs) {
     if (pair.useMessageIndex === messageIndex || pair.resultMessageIndex === messageIndex) {
-      linkedSet.add(pair.useMessageIndex);
-      linkedSet.add(pair.resultMessageIndex);
+      uses.add(pair.useMessageIndex);
     }
   }
-
-  // Return sorted for consistent ordering
-  return Array.from(linkedSet).sort((a, b) => a - b);
+  const linked = new Set(uses);
+  for (const pair of analysis.pairs) {
+    if (uses.has(pair.useMessageIndex)) linked.add(pair.resultMessageIndex);
+  }
+  return [...linked].sort((a, b) => a - b);
 }
 
 /**

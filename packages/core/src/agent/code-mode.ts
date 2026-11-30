@@ -58,7 +58,8 @@ function propertyName(node: MemberExpression["property"], computed: boolean): st
 
 // Compile the entire cell before invoking any tool. Only data constructors and
 // own JSON field reads have evaluators. No JavaScript is evaluated by the host.
-function compileValue(node: Expression, known: Set<string>): Value {
+function compileValue(node: Expression, known: Set<string>, depth = 0): Value {
+  if (depth > 64) invalid("Use at most 64 nested data expressions.");
   switch (node.type) {
     case "Literal": {
       const value = node.value;
@@ -87,7 +88,7 @@ function compileValue(node: Expression, known: Set<string>): Value {
       return (bindings) => bindings.get(node.name);
     case "MemberExpression": {
       if (node.optional || node.object.type === "Super") break;
-      const parent = compileValue(node.object, known);
+      const parent = compileValue(node.object, known, depth + 1);
       const key = propertyName(node.property, node.computed);
       return (bindings) => {
         const obj = parent(bindings);
@@ -99,7 +100,7 @@ function compileValue(node: Expression, known: Set<string>): Value {
     case "ArrayExpression": {
       const values = node.elements.map((el) =>
         el && el.type !== "SpreadElement"
-          ? compileValue(el, known)
+          ? compileValue(el, known, depth + 1)
           : invalid("Use explicit array items.")
       );
       return (bindings) => values.map((value) => value(bindings));
@@ -108,7 +109,7 @@ function compileValue(node: Expression, known: Set<string>): Value {
       const pairs = node.properties.map((prop) => {
         if (prop.type !== "Property" || prop.kind !== "init" || prop.method || prop.computed)
           return invalid("Use plain object properties.");
-        return [propertyName(prop.key, false), compileValue(prop.value, known)] as const;
+        return [propertyName(prop.key, false), compileValue(prop.value, known, depth + 1)] as const;
       });
       return (bindings) => Object.fromEntries(pairs.map(([key, value]) => [key, value(bindings)]));
     }

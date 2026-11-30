@@ -101,3 +101,19 @@ it("validates all steps before dispatch and stops at a denied nested call with a
   });
   expect(dispatch.mock.calls.map((args) => args[0])).toEqual(["read", "write"]);
 });
+
+it("bounds deeply nested syntax and repeated references before dispatching expanded input", async () => {
+  const tools = new Map([["read", { name: "read", description: "", inputSchema: {} }]]);
+  const dispatch = vi.fn(async () => ({
+    result: "x".repeat(70_000),
+    textOutput: true,
+    isError: false,
+    permissionBlocked: false,
+  }));
+  const deep = `return ${"[".repeat(80)}1${"]".repeat(80)}`;
+  expect((await runCodeCell(deep, tools, dispatch)).result).toContain("nested data");
+  const refs = Array(128).fill("r").join(",");
+  const cell = `const r=await tools.read({}); const b=await tools.read({data:[${refs}]}); return b;`;
+  expect((await runCodeCell(cell, tools, dispatch)).result).toContain("exceeds 1 MiB");
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});
