@@ -33,7 +33,6 @@ import {
   SessionListService,
   SessionParts,
   StorageManager,
-  setBatchToolRegistry,
   setTuiModeActive,
   shouldRunOnboarding,
   TerminationReason,
@@ -129,6 +128,7 @@ import { switchToModel } from "./commands/model.js";
 import { mouseSlashCommands } from "./commands/mouse.js";
 import { roleSlashCommands } from "./commands/role.js";
 import { getThinkingEffortOptions } from "./commands/think.js";
+import { createToolModeCommand } from "./commands/tool-mode.js";
 import type { AsyncOperation, CommandResult, InteractivePrompt } from "./commands/types.js";
 import {
   checkUpdateOnStartup,
@@ -256,7 +256,6 @@ import {
 // Resilience integration-
 import { createResilientProvider, type ResilientProvider } from "./tui/resilience.js";
 // Sandbox integration
-import { cleanupSandbox, initializeSandbox } from "./tui/sandbox-integration.js";
 import { type ThemeName, useTheme } from "./tui/theme/index.js";
 // Tip integration
 import { buildTipContext, useTipEngine } from "./tui/tip-integration.js";
@@ -678,7 +677,6 @@ export function App({
     const registry = createToolRegistry();
     registerAllBuiltinTools(registry);
     registerGitTools(registry);
-    setBatchToolRegistry(registry);
     return registry;
   }, [toolRegistryProp]);
 
@@ -938,23 +936,6 @@ function AppContent({
   // ==========================================================================
   // Feature Integrations-
   // ==========================================================================
-
-  //: Sandbox integration for shell tool execution
-  const sandboxRef = useRef<ReturnType<typeof initializeSandbox> | null>(null);
-  useEffect(() => {
-    // Initialize sandbox on mount
-    sandboxRef.current = initializeSandbox({
-      workingDirectory,
-      allowNetwork: false,
-      allowFileSystem: true,
-      timeoutMs: 30000,
-    });
-
-    return () => {
-      // Cleanup sandbox on unmount
-      void cleanupSandbox();
-    };
-  }, [workingDirectory]);
 
   //: Resilience (circuit breaker, rate limiter, fallback)
   const [resilientProvider, setResilientProvider] = useState<ResilientProvider | null>(null);
@@ -2507,9 +2488,12 @@ function AppContent({
     () => setCommandRegistryVersion((prev) => prev + 1),
     []
   );
+  const activeLoop = useRef(agentLoopProp);
+  activeLoop.current = agentLoopProp;
   const commandRegistry = useMemo(() => {
     const registry = createCommandRegistry();
     registry.register(createUpgradeCommand(version, setReleaseStatus));
+    registry.register(createToolModeCommand(() => activeLoop.current));
     return registry;
   }, []);
 

@@ -9,8 +9,9 @@ how much planning, execution, and delegation the objective needs.
 `orch` uses the existing ModeManager and AgentLoop. It can act directly, create a
 plan, use the specification workflow when appropriate, and delegate independent
 work to existing specialist agents. There is no second orchestration engine.
-The default `auto-edit` approval policy and `workspace-write` sandbox are separate
-from the planning strategy. A plan or subagent never grants additional access.
+The default interactive approval policy is `auto-edit`. Shell commands run under the host account.
+A request for a restricted `--sandbox` policy stops startup before any tools run.
+Use `/sandbox status` to check the execution environment.
 
 For work with a runnable acceptance check, `attempt_completion` runs the check.
 A failed check returns its result to the assistant so it can repair the work in
@@ -26,9 +27,11 @@ explain the stop and preserve progress instead of claiming the work succeeded.
 
 ```bash
 vellum
-vellum chat --approval auto-edit --sandbox workspace-write
-vellum run "Review and summarize the files in this folder"
+vellum chat --approval auto-edit
+git diff | vellum run --json "Review this diff"
 ```
+
+The headless command accepts a prompt, piped UTF-8 input, or both. It streams assistant text to stdout by default. With `--json` or `--output-format json`, stdout contains one object with `success`, `text`, and an `error` on failure. Use `--output-format stream-json` for newline-delimited text events and a final result event. Diagnostics go to stderr. Approval requests that need an interactive decision are denied. Explicit `--approval` and `--full-auto` use the existing trust presets.
 
 Inside Vellum, `/mode` shows the current workflow; `/orch` or Alt+0 returns to the
 personal assistant. Permissions can be set explicitly at startup. `--full-auto`
@@ -40,7 +43,7 @@ The old workflows remain explicit compatibility overrides:
 
 | Override | Behavior |
 | --- | --- |
-| `vibe` | Direct worker, full-auto approval and full-access sandbox |
+| `vibe` | Direct worker with full-auto approval |
 | `plan` | Existing plan/approval workflow |
 | `spec` | Existing six-phase specification workflow |
 
@@ -52,3 +55,40 @@ straight to `orch`; it does not require selecting one of these coding workflows.
 skills, prompts, agents, and tool permissions continue to use their existing
 owners. Coding remains supported, but the default identity and task routing are
 not limited to software work.
+
+## Experimental Code Mode
+
+Traditional tool calling is the default. Use `/tool-mode` to inspect the current
+chat, `/tool-mode code` to enable the experimental interface and
+`/tool-mode traditional` to switch back when the current task finishes.
+To start a chat or a headless run using it, pass `--tool-mode code` to
+`vellum chat` or `vellum run`. The choice applies to that invocation and its workers.
+
+In Code Mode the model can compose tool calls using a restricted JavaScript
+cell. For example, this cell reads two lines in order and returns just their
+contents.
+
+```js
+const first = await tools.read_file({ path: "README.md", startLine: 1, endLine: 1 });
+const second = await tools.read_file({ path: first.path, startLine: 2, endLine: 2 });
+return [first.content, second.content];
+```
+
+`return names;` lists callable tools. `return schemas.read_file;` returns the
+description and full input schema. Names with punctuation use bracket syntax.
+Cells support sequential awaited tool calls, JSON-compatible literals, named
+results and field selection. The interpreter validates the whole cell before
+dispatch. Each nested call goes through the ordinary approval, cancellation,
+validation and timeout paths. When a step fails, the receipt lists completed
+actions so the model can continue from them. A cell can contain up to 32 calls.
+Large results can be paged across cells.
+
+Completion, delegation, workspace switching and user questions use direct calls
+because they control the session. The syntax interpreter runs entirely in
+Vellum's Node process and exposes only the tool catalog and returned JSON data.
+It requires no shell, external runtime or platform-specific binaries.
+
+The dispatch design follows the enabled-tool list in
+[Codex](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/code_mode/execute_handler.rs)
+and the validated tool bindings in
+[Cloudflare Agents](https://github.com/cloudflare/agents/blob/main/packages/codemode/src/tool.ts).

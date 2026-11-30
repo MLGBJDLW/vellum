@@ -17,14 +17,17 @@ import type {
   SandboxResult,
 } from "./types.js";
 
+export const SANDBOX_UNAVAILABLE =
+  "OS sandbox isolation is unavailable in this build. No isolated command can run.";
+
 export class SandboxExecutor {
   private readonly config: SandboxConfig;
-  // TODO: Use backend for platform-specific sandboxing
-  // private readonly backend: SandboxBackend;
-
-  constructor(config: SandboxConfig, _backend?: SandboxBackend) {
+  constructor(config: SandboxConfig, backend?: SandboxBackend) {
+    // Only an explicitly requested host subprocess is implemented.
+    if (backend !== "subprocess" || config.strategy !== "subprocess") {
+      throw new Error(SANDBOX_UNAVAILABLE);
+    }
     this.config = config;
-    // this.backend = backend ?? detectSandboxBackend();
   }
 
   async execute(

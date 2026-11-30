@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { AgentLoop, LLM, UnifiedToolContainer } from "@vellum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -53,6 +54,24 @@ describe("headless delegated runs", () => {
     vi.resetAllMocks();
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
+  });
+
+  it("combines piped text with the prompt and writes one JSON response", async () => {
+    const stream = vi.spyOn(LLM, "stream").mockImplementation(async function* () {
+      yield { type: "text", content: "Pipeline result" };
+      yield { type: "done", stopReason: "end_turn" };
+    });
+    const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    await handleRun("Summarize", {
+      provider: "anthropic",
+      model: "test-model",
+      input: Readable.from([Buffer.from("café")]),
+      json: true,
+    });
+    expect(JSON.stringify(stream.mock.calls)).toContain("café");
+    const stdout = write.mock.calls.map(([value]) => String(value)).join("");
+    expect(JSON.parse(stdout)).toEqual({ success: true, text: "Pipeline result" });
+    expect(process.exitCode).not.toBe(1);
   });
 
   it.each([false, true])(

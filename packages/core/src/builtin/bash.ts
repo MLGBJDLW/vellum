@@ -51,6 +51,9 @@ export interface BashOutput {
   exitCode: number | null;
   /** Whether the process was killed (timeout or abort) */
   killed: boolean;
+  /** Full captured output when the inline response was truncated. */
+  savedOutputPath?: string;
+  truncated?: boolean;
   /** Execution duration in milliseconds */
   duration: number;
   /** Process ID (only set for background processes) */
@@ -129,6 +132,7 @@ export const bashTool = defineTool({
         exitCode: result.exitCode,
         killed: result.killed,
         duration: result.duration,
+        ...(result.truncated && { truncated: true, savedOutputPath: result.savedOutputPath }),
         pid: result.pid,
         isBackground: result.isBackground,
       });

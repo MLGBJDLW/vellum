@@ -19,8 +19,9 @@ import {
   getSupportedProviders,
   ProviderRegistry,
 } from "@vellum/provider";
+import { SANDBOX_UNAVAILABLE } from "@vellum/sandbox";
 import { createId } from "@vellum/shared";
-import { Command } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import { render } from "ink";
 import { registerDelegateCommand, registerResumeCommand } from "./agents/commands/index.js";
 import { App } from "./app.js";
@@ -165,6 +166,7 @@ export interface ChatOptions {
   language?: string;
   /** Coding mode (vibe, plan, spec) */
   mode: CodingMode;
+  toolMode?: "traditional" | "code";
   /** Approval policy override */
   approval?: ApprovalPolicy;
   /** Sandbox policy override */
@@ -213,6 +215,7 @@ function parseSandbox(value: string): SandboxPolicy {
   if (!valid.includes(value)) {
     throw new Error(`Invalid sandbox: ${value}. Valid options: ${valid.join(", ")}`);
   }
+  if (value !== "full-access") throw new InvalidArgumentError(SANDBOX_UNAVAILABLE);
   return value as SandboxPolicy;
 }
 
@@ -246,9 +249,15 @@ program
 // T037-T040: Chat Command with Mode Flags
 // =============================================================================
 
+const toolModeOption = () =>
+  new Option("--tool-mode <mode>", "Tool calls: traditional or experimental Code Mode")
+    .choices(["traditional", "code"])
+    .default("traditional");
+
 program
   .command("chat", { isDefault: true })
   .description("Start interactive chat session")
+  .addOption(toolModeOption())
   .option("-m, --model <model>", "Model to use (defaults to the provider's current model)")
   .option("-p, --provider <provider>", "Provider to use", parseProvider, "anthropic")
   .option("-l, --language <locale>", "Language/locale to use (e.g., en, zh)")
@@ -266,7 +275,7 @@ program
     parseApproval
   )
   // T039: --sandbox flag
-  .option("--sandbox <policy>", `Set sandbox policy (${SANDBOX_POLICIES.join("|")})`, parseSandbox)
+  .option("--sandbox <policy>", `Request an execution policy (only full-access is available)`, parseSandbox)
   // T040: --full-auto shortcut
   .option("--full-auto", "Use full-auto approval for the selected workflow", false)
   // Role selection (overrides mode default)
@@ -368,6 +377,7 @@ program
       agentLoop = new AgentLoop({
         sessionId: createId(),
         mode: modeConfig,
+        toolMode: options.toolMode,
         modeManager,
         providerType: effectiveProvider,
         model: effectiveModel,
@@ -381,6 +391,7 @@ program
         getThinkingConfig: getEffectiveThinkingConfig,
         // T045: Wire unified tool container
         tools: workspace.tools,
+        includeMcpTools: true,
         toolExecutor: workspace.toolExecutor,
         // Enable AGENTS.md and Skills integration for project context
         enableAgentsIntegration: true,
@@ -489,17 +500,28 @@ program
   });
 
 program
-  .command("run <prompt>")
-  .description("Run a single prompt")
+  .command("run [prompt]")
+  .description("Run one prompt with optional piped input")
+  .addOption(toolModeOption())
   .option("-m, --model <model>", "Model to use (defaults to the provider's current model)")
   .option("-p, --provider <provider>", "Provider to use", parseProvider, "anthropic")
-  .action(async (prompt, options) => {
+  .option("--approval <policy>", `Set approval policy (${APPROVAL_POLICIES.join("|")})`, parseApproval)
+  .option("--full-auto", "Use the full-auto approval preset")
+  .option("--sandbox <policy>", "Request an execution policy (only full-access is available)", parseSandbox)
+  .addOption(new Option("--output-format <format>", "Headless response format").choices(["text", "json", "stream-json"]))
+  .addOption(new Option("--json", "Write a single JSON result to stdout").conflicts("outputFormat"))
+  .action(async (prompt: string | undefined, options) => {
     const model = options.model ?? getDefaultModelId(options.provider);
     if (!model) throw new Error(`No default model for ${options.provider}`);
     const replacement = getModelReplacement(options.provider, model);
     if (replacement)
       throw new Error(`${options.provider}/${model} has retired. Use ${replacement}.`);
-    await handleRun(prompt, { ...options, model });
+    await handleRun(prompt ?? "", {
+      ...options,
+      model,
+      approval: options.fullAuto ? "full-auto" : options.approval,
+      input: process.stdin.isTTY ? undefined : process.stdin,
+    });
   });
 
 program

@@ -43,7 +43,7 @@ For a non-interactive task:
 
 ```bash
 vellum run "Summarize the Markdown files in this directory"
-vellum run --provider openai "Find and fix the failing test"
+git diff | vellum run --provider openai --json "Review this diff"
 ```
 
 ## One assistant, adaptive work
@@ -53,8 +53,9 @@ delegation as needed. It reuses the same agent loop, tools, permissions, context
 management, and session history. Verification failures return to the task for
 repair. Simple questions do not require a plan or a delegate.
 
-The default approval policy is `auto-edit`, with a `workspace-write` sandbox.
-Use explicit `--approval` and `--sandbox` options to change them. Delegates inherit
+The default interactive approval policy is `auto-edit`. Tools run under the host account.
+Restricted `--sandbox` policies stop startup because this build has no OS isolation backend.
+Use `vellum run --help` for headless approval and output options. Delegates inherit
 the parent tool permission checker. Cancellation, repeated-action detection,
 concurrency controls, and explicit resource budgets remain active.
 

@@ -21,14 +21,7 @@ import { detectExecutionShell as detectShell } from "../../shell/execution.js";
 
 export { detectShell, killProcessTree };
 
-import {
-  configFromTrustPreset,
-  detectSandboxBackend,
-  mergeSandboxConfig,
-  type SandboxBackend,
-  type SandboxConfig,
-  SandboxExecutor,
-} from "@vellum/sandbox";
+import { SANDBOX_UNAVAILABLE, type SandboxBackend, type SandboxConfig } from "@vellum/sandbox";
 import type { ToolContext } from "../../types/tool.js";
 
 /**
@@ -265,6 +258,8 @@ export async function executeShell(
     inactivityTimeout = false,
   } = options;
 
+  if (sandbox?.enabled) throw new Error(SANDBOX_UNAVAILABLE);
+
   const startTime = Date.now();
   if (abortSignal?.aborted) {
     return {
@@ -345,56 +340,6 @@ export async function executeShell(
         });
       });
     });
-  }
-
-  if (sandbox?.enabled && sandbox.config) {
-    const executor = new SandboxExecutor(
-      {
-        ...sandbox.config,
-        workingDir: cwd,
-        resources: {
-          ...sandbox.config.resources,
-          maxOutputBytes: maxBuffer,
-        },
-        environment: {
-          ...sandbox.config.environment,
-          ...(env ?? {}),
-        },
-      },
-      sandbox.backend ?? detectSandboxBackend()
-    );
-
-    try {
-      const result = await executor.execute(shell, [...shellArgs, commandText], {
-        timeoutMs: timeout,
-        abortSignal,
-        maxOutputBytes: maxBuffer,
-        cwd,
-        env: env ?? {},
-      });
-
-      await executor.cleanup();
-
-      return {
-        stdout: result.stdout,
-        stderr: result.stderr,
-        exitCode: result.exitCode,
-        killed: result.terminated,
-        signal: result.signal as NodeJS.Signals | null,
-        duration: result.durationMs,
-      };
-    } catch (error) {
-      await executor.cleanup();
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        stdout: "",
-        stderr: message,
-        exitCode: null,
-        killed: false,
-        signal: null,
-        duration: Date.now() - startTime,
-      };
-    }
   }
 
   const capture = await TruncatedOutputManager.createCapture().catch(() => undefined);
@@ -629,18 +574,9 @@ export async function executeShell(
  * Build sandbox options from a ToolContext.
  */
 export function getSandboxOptions(ctx: ToolContext): ShellOptions["sandbox"] | undefined {
-  if (ctx.bypassSandbox || ctx.trustPreset === "yolo") {
-    return undefined;
-  }
-
-  const preset = ctx.trustPreset ?? "default";
-  const baseConfig = configFromTrustPreset(preset, ctx.workingDir);
-  const mergedConfig = mergeSandboxConfig(baseConfig, ctx.sandboxConfig);
-
-  return {
-    enabled: true,
-    config: mergedConfig,
-  };
+  // Approval presets govern tool access. An explicit isolation request must
+  // never fall through to a host subprocess, including background commands.
+  return ctx.sandboxConfig ? { enabled: true } : undefined;
 }
 
 /**
