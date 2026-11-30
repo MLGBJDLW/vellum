@@ -197,18 +197,18 @@ const KEYWORD_TO_AGENT: Record<string, string> = {
   make: "coder",
   write: "coder",
   code: "coder",
-  test: "tester",
-  verify: "tester",
-  validate: "tester",
-  check: "tester",
-  assert: "tester",
-  spec: "tester",
-  document: "documenter",
-  doc: "documenter",
-  readme: "documenter",
-  comment: "documenter",
-  explain: "documenter",
-  describe: "documenter",
+  test: "qa",
+  verify: "qa",
+  validate: "qa",
+  check: "qa",
+  assert: "qa",
+  spec: "qa",
+  document: "writer",
+  doc: "writer",
+  readme: "writer",
+  comment: "writer",
+  explain: "writer",
+  describe: "writer",
   deploy: "devops",
   release: "devops",
   publish: "devops",
@@ -220,9 +220,9 @@ const KEYWORD_TO_AGENT: Record<string, string> = {
   reorganize: "coder",
   clean: "coder",
   optimize: "coder",
-  review: "reviewer",
-  audit: "reviewer",
-  inspect: "reviewer",
+  review: "validator",
+  audit: "validator",
+  inspect: "validator",
   analyze: "analyst",
   examine: "analyst",
 };
@@ -466,13 +466,20 @@ function createSubtasksFromKeywords(task: string, keywords: string[]): SubtaskDe
   }
 
   // Define standard execution order for agent types
-  const agentOrder = ["analyst", "coder", "tester", "documenter", "reviewer", "devops"];
+  const agentOrder = ["analyst", "coder", "qa", "writer", "validator", "devops"];
   const sortedAgents = [...agentCategories.keys()].sort(
     (a, b) => agentOrder.indexOf(a) - agentOrder.indexOf(b)
   );
 
   let index = 0;
-  const previousIds: string[] = [];
+  const upstream: Record<string, string[]> = {
+    coder: ["analyst"],
+    qa: ["analyst", "coder"],
+    writer: ["analyst", "coder"],
+    validator: ["analyst", "coder"],
+    devops: ["analyst", "coder", "qa", "writer", "validator"],
+  };
+  const ids = new Map<string, string>();
 
   for (const agent of sortedAgents) {
     const agentKeywords = agentCategories.get(agent) ?? [];
@@ -481,11 +488,7 @@ function createSubtasksFromKeywords(task: string, keywords: string[]): SubtaskDe
     // Create description based on agent type and keywords
     const description = createSubtaskDescription(task, agent, agentKeywords);
 
-    // Only depend on immediate predecessor to allow parallelization
-    // when tasks are actually independent (findParallelGroups can now detect parallel groups)
-    const immediatePredecessor =
-      previousIds.length > 0 ? previousIds[previousIds.length - 1] : null;
-
+    const dependsOn = (upstream[agent] ?? []).flatMap((role) => ids.get(role) ?? []);
     const subtask: SubtaskDefinition = {
       id,
       description,
@@ -493,12 +496,12 @@ function createSubtasksFromKeywords(task: string, keywords: string[]): SubtaskDe
       estimatedEffort: estimateEffort(description),
       dependencies: {
         taskId: id,
-        dependsOn: immediatePredecessor ? [immediatePredecessor] : [],
+        dependsOn,
       },
     };
 
     subtasks.push(subtask);
-    previousIds.push(id);
+    ids.set(agent, id);
     index++;
   }
 
@@ -535,11 +538,11 @@ function createSubtaskDescription(originalTask: string, agent: string, keywords:
       return `Analyze and examine: ${originalTask} (keywords: ${keywordList})`;
     case "coder":
       return `Implement code changes: ${originalTask} (keywords: ${keywordList})`;
-    case "tester":
+    case "qa":
       return `Write and run tests: ${originalTask} (keywords: ${keywordList})`;
-    case "documenter":
+    case "writer":
       return `Create documentation: ${originalTask} (keywords: ${keywordList})`;
-    case "reviewer":
+    case "validator":
       return `Review and audit: ${originalTask} (keywords: ${keywordList})`;
     case "devops":
       return `Deploy and release: ${originalTask} (keywords: ${keywordList})`;

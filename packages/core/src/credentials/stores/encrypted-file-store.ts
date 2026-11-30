@@ -8,7 +8,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes, scrypt } from "node:crypto";
 import {
   chmod,
   link,
@@ -619,7 +619,7 @@ export class EncryptedFileStore implements CredentialStore {
           this.password = LEGACY_DEFAULT_PASSWORD;
         }
       }
-      this.deriveKey();
+      await this.deriveKey();
 
       if (this.managedPassword) {
         for (const entry of Object.values(data.credentials)) {
@@ -714,7 +714,7 @@ export class EncryptedFileStore implements CredentialStore {
       }
     }
     this.salt = randomBytes(SALT_LENGTH);
-    this.deriveKey(scryptVersion);
+    await this.deriveKey(scryptVersion);
 
     this.cache = {
       version: FORMAT_VERSION,
@@ -826,7 +826,7 @@ export class EncryptedFileStore implements CredentialStore {
    * @param scryptVersion - Optional scrypt version to use (1 or 2)
    *                        If not provided, uses version from cache or defaults to v1
    */
-  private deriveKey(scryptVersion?: number): void {
+  private async deriveKey(scryptVersion?: number): Promise<void> {
     if (!this.salt) {
       throw new Error("Salt not initialized");
     }
@@ -841,11 +841,20 @@ export class EncryptedFileStore implements CredentialStore {
         ? CURRENT_SCRYPT_PARAMS
         : LEGACY_SCRYPT_PARAMS;
 
-    this.derivedKey = scryptSync(this.password, this.salt, params.keyLength, {
-      N: params.N,
-      r: params.r,
-      p: params.p,
-      maxmem: 128 * params.N * params.r * 2, // Memory required by scrypt + safety margin
+    const { password, salt } = this;
+    this.derivedKey = await new Promise<Buffer>((resolve, reject) => {
+      scrypt(
+        password,
+        salt,
+        params.keyLength,
+        {
+          N: params.N,
+          r: params.r,
+          p: params.p,
+          maxmem: 128 * params.N * params.r * 2,
+        },
+        (error, key) => (error ? reject(error) : resolve(key))
+      );
     });
   }
 
@@ -1025,7 +1034,7 @@ export class EncryptedFileStore implements CredentialStore {
       if (managedPassword !== undefined) this.password = managedPassword;
 
       // 3. Derive new key with v2 params
-      this.deriveKey(targetVersion);
+      await this.deriveKey(targetVersion);
 
       // 4. Re-encrypt all credentials with new key
       const newCredentials: Record<string, EncryptedCredentialEntry> = {};
