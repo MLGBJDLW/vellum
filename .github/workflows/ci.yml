@@ -115,7 +115,8 @@ jobs:
   changeset-check:
     name: Changeset Check
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'chore: release')
+    if: >-
+      github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'chore: release')
     continue-on-error: true
     permissions:
       pull-requests: write
