@@ -6,14 +6,14 @@ Thank you for your interest in contributing to Vellum! This guide will help you 
 
 ### Reporting Issues
 
-1. Check [existing issues](https://github.com/vellum/vellum/issues) first
+1. Check [existing issues](https://github.com/MLGBJDLW/vellum/issues) first
 2. Use the issue template
 3. Include reproduction steps
 4. Attach relevant logs (redact sensitive data)
 
 ### Suggesting Features
 
-1. Open a [feature request](https://github.com/vellum/vellum/issues/new?template=feature_request.md)
+1. Open a [feature request](https://github.com/MLGBJDLW/vellum/issues/new?template=feature_request.md)
 2. Describe the use case
 3. Propose a solution (optional)
 
@@ -251,6 +251,6 @@ vellum/
 
 ## Questions?
 
-- Open a [discussion](https://github.com/vellum/vellum/discussions)
+- Open a [discussion](https://github.com/MLGBJDLW/vellum/discussions)
 - Check the [documentation](docs/)
 - Review [AGENTS.md](AGENTS.md) for detailed architecture
