@@ -11,6 +11,7 @@ const rpc = createMessageConnection(
 rpc.onRequest("initialize", () => ({ capabilities: { textDocumentSync: 1 } }));
 rpc.onRequest("shutdown", () => null);
 rpc.onNotification("exit", () => process.exit(0));
+rpc.onRequest("textDocument/hover", () => process.exit(23));
 
 function publish({ textDocument, contentChanges }) {
   const text = contentChanges?.[0].text ?? textDocument.text;
@@ -30,7 +31,7 @@ function publish({ textDocument, contentChanges }) {
   const uri = textDocument.uri
     .replace(/\/([A-Z]):\//, (_, drive) => `/${drive.toLowerCase()}%3A/`)
     .replace("example", "%65xample");
-  rpc.sendNotification("textDocument/publishDiagnostics", {
+  return rpc.sendNotification("textDocument/publishDiagnostics", {
     uri,
     version: textDocument.version,
     diagnostics,

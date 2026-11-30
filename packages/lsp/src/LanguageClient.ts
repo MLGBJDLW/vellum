@@ -74,6 +74,9 @@ export class LanguageClient implements LspConnection {
   };
   private diagnosticsWaiters = new Map<string, DiagnosticsWaiter[]>();
   private closed = false;
+  private startPromise?: Promise<void>;
+  private processClosed?: Promise<void>;
+  private shutdownPromise?: Promise<void>;
 
   constructor(options: LanguageClientOptions) {
     this.options = options;
@@ -82,7 +85,7 @@ export class LanguageClient implements LspConnection {
   }
 
   get rpcConnection(): MessageConnection {
-    if (!this.connection) {
+    if (!this.connection || this.closed || !this.initializedInternal) {
       throw new ConnectionClosedError(this.serverId);
     }
     return this.connection;
@@ -100,9 +103,13 @@ export class LanguageClient implements LspConnection {
     return this.serverProcess?.pid;
   }
 
-  async start(): Promise<void> {
-    if (this.serverProcess) return;
+  start(): Promise<void> {
+    if (this.closed) return Promise.reject(new ConnectionClosedError(this.serverId));
+    this.startPromise ??= this.startProcess();
+    return this.startPromise;
+  }
 
+  private async startProcess(): Promise<void> {
     const { command, args = [], cwd, env } = this.options;
     this.serverProcess = spawn(command, args, {
       cwd,
@@ -128,6 +135,17 @@ export class LanguageClient implements LspConnection {
       new StreamMessageWriter(stdin)
     );
 
+    this.connection = connection;
+    this.processClosed = new Promise((resolve) =>
+      this.serverProcess?.once("close", () => resolve())
+    );
+    connection.onClose(() => {
+      this.closed = true;
+      this.initializedInternal = false;
+      this.rejectPendingDiagnostics(new ConnectionClosedError(this.serverId));
+      // vscode-jsonrpc rejects outstanding requests on dispose, not on close.
+      connection.dispose();
+    });
     this.bindNotifications(connection);
     connection.listen();
 
@@ -167,9 +185,9 @@ export class LanguageClient implements LspConnection {
       }
 
       const initResult = await this.initialize(connection);
+      if (this.closed) throw new ConnectionClosedError(this.serverId);
       this.capabilitiesInternal = this.extractCapabilities(initResult);
       this.initializedInternal = true;
-      this.connection = connection;
     } catch (error) {
       await this.shutdown();
       // Enhance error with early exit info if available
@@ -191,10 +209,10 @@ export class LanguageClient implements LspConnection {
   }
 
   async touchFile(filePath: string): Promise<void> {
-    this.syncDocument(filePath, await readFile(filePath, "utf-8"));
+    await this.syncDocument(filePath, await readFile(filePath, "utf-8"));
   }
 
-  private syncDocument(filePath: string, text: string): number {
+  private async syncDocument(filePath: string, text: string): Promise<number> {
     this.ensureReady();
     const uri = documentUri(filePath);
     const digest = createHash("sha256").update(text).digest("hex");
@@ -202,24 +220,32 @@ export class LanguageClient implements LspConnection {
     const version = (this.openFiles.get(uri) ?? 0) + 1;
     this.diagnosticsCache.delete(uri);
 
-    if (!this.openFiles.has(uri)) {
-      this.rpcConnection.sendNotification("textDocument/didOpen", {
-        textDocument: {
-          uri,
-          languageId: this.options.languageId ?? guessLanguageId(filePath),
-          version,
-          text,
-        },
-      });
-    } else {
-      this.rpcConnection.sendNotification("textDocument/didChange", {
-        textDocument: { uri, version },
-        contentChanges: [{ text }],
-      });
-    }
-
+    const opening = !this.openFiles.has(uri);
+    const written = opening
+      ? this.rpcConnection.sendNotification("textDocument/didOpen", {
+          textDocument: {
+            uri,
+            languageId: this.options.languageId ?? guessLanguageId(filePath),
+            version,
+            text,
+          },
+        })
+      : this.rpcConnection.sendNotification("textDocument/didChange", {
+          textDocument: { uri, version },
+          contentChanges: [{ text }],
+        });
+    // Reserve the version before awaiting so parallel changes keep their send order.
     this.openFiles.set(uri, version);
     this.fileHashes.set(uri, digest);
+    try {
+      await written;
+    } catch (error) {
+      if (this.openFiles.get(uri) === version) {
+        this.fileHashes.delete(uri);
+        if (opening) this.openFiles.delete(uri);
+      }
+      throw error;
+    }
     return version;
   }
 
@@ -232,7 +258,7 @@ export class LanguageClient implements LspConnection {
         : this.fileHashes.get(uri) === createHash("sha256").update(before).digest("hex")
           ? this.diagnosticsCache.get(uri)
           : undefined;
-    const version = this.syncDocument(filePath, after);
+    const version = await this.syncDocument(filePath, after);
     const diagnostics = await this.waitForDiagnostics(filePath, 500);
     if (this.openFiles.get(uri) !== version) return [];
     // Ignore line shifts. A multiset still captures repeated occurrences of the same error.
@@ -266,12 +292,13 @@ export class LanguageClient implements LspConnection {
     this.ensureReady();
     const uri = documentUri(filePath);
     if (this.openFiles.has(uri)) {
-      this.rpcConnection.sendNotification("textDocument/didClose", {
+      const written = this.rpcConnection.sendNotification("textDocument/didClose", {
         textDocument: { uri },
       });
       this.openFiles.delete(uri);
       this.fileHashes.delete(uri);
       this.diagnosticsCache.delete(uri);
+      await written;
     }
   }
 
@@ -437,24 +464,37 @@ export class LanguageClient implements LspConnection {
     return [];
   }
 
-  async shutdown(): Promise<void> {
-    if (this.closed) return;
+  shutdown(): Promise<void> {
+    this.shutdownPromise ??= this.stop();
+    return this.shutdownPromise;
+  }
+
+  private async stop(): Promise<void> {
+    const connection = this.connection;
+    const child = this.serverProcess;
+    const graceful = this.initializedInternal && !this.closed;
     this.closed = true;
-
+    this.initializedInternal = false;
+    this.rejectPendingDiagnostics(new ConnectionClosedError(this.serverId));
+    let exitTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      if (this.initializedInternal) {
-        await this.sendRequest("shutdown", null);
-        this.rpcConnection.sendNotification("exit");
+      if (graceful && connection) {
+        await this.sendRequest("shutdown", null, connection, 1500);
+        await connection.sendNotification("exit");
+        // Let the server finish its exit handler before forcibly stopping an unresponsive child.
+        await Promise.race([
+          this.processClosed,
+          new Promise<void>((resolve) => {
+            exitTimer = setTimeout(resolve, 1000);
+          }),
+        ]);
       }
-    } catch {
-      // ignore shutdown errors
-    }
-
-    if (this.connection) {
-      this.connection.dispose();
-    }
-    if (this.serverProcess && !this.serverProcess.killed) {
-      this.serverProcess.kill();
+    } finally {
+      clearTimeout(exitTimer);
+      connection?.dispose();
+      if (child && child.exitCode === null && child.signalCode === null && !child.killed) {
+        child.kill();
+      }
     }
   }
 
@@ -485,9 +525,9 @@ export class LanguageClient implements LspConnection {
 
     try {
       const result = await this.sendRequest("initialize", params, connection);
-      connection.sendNotification("initialized", {});
+      await connection.sendNotification("initialized", {});
       if (this.options.settings) {
-        connection.sendNotification("workspace/didChangeConfiguration", {
+        await connection.sendNotification("workspace/didChangeConfiguration", {
           settings: this.options.settings,
         });
       }
@@ -583,9 +623,9 @@ export class LanguageClient implements LspConnection {
   private async sendRequest<T>(
     method: string,
     params: unknown,
-    connection: MessageConnection = this.rpcConnection
+    connection: MessageConnection = this.rpcConnection,
+    timeoutMs = this.options.requestTimeoutMs ?? 30_000
   ): Promise<T> {
-    const timeoutMs = this.options.requestTimeoutMs ?? 30_000;
     const requestPromise = connection.sendRequest(method, params) as Promise<T>;
 
     // FIX: Store timeout ID so we can clear it on success
