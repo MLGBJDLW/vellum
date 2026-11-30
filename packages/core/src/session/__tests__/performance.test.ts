@@ -180,11 +180,16 @@ describe("Session Performance Benchmarks", () => {
   });
 
   describe("List Performance", () => {
-    it("should list 100 sessions in < 100ms", async () => {
-      // Create 100 sessions
-      const sessions = Array.from({ length: 100 }, () => createLargeSession(10));
+    // Listing reads only the persisted index. Seed its on-disk format once so
+    // the benchmark measures listing without timing a hundred unrelated saves.
+    async function seedIndex(sessions: Session[]) {
+      const index = Object.fromEntries(sessions.map(({ metadata }) => [metadata.id, metadata]));
+      await fs.writeFile(path.join(tempDir, "index.json"), JSON.stringify(index));
+    }
 
-      await Promise.all(sessions.map((session) => storageManager.save(session)));
+    it("should list 100 sessions in < 100ms", async () => {
+      const sessions = Array.from({ length: 100 }, () => createLargeSession(10));
+      await seedIndex(sessions);
 
       // Measure list performance
       const listService = new SessionListService(storageManager);
@@ -202,13 +207,13 @@ describe("Session Performance Benchmarks", () => {
     });
 
     it("should filter sessions efficiently", async () => {
-      // Create 50 sessions
-      for (let i = 0; i < 50; i++) {
+      const sessions = Array.from({ length: 50 }, (_, i) => {
         const session = createLargeSession(10);
         session.metadata.status = i % 2 === 0 ? "active" : "completed";
         session.metadata.tags = i % 3 === 0 ? ["important"] : [];
-        await storageManager.save(session);
-      }
+        return session;
+      });
+      await seedIndex(sessions);
 
       const listService = new SessionListService(storageManager);
       const [result, duration] = await measureTime(async () => {

@@ -2,7 +2,7 @@
  * Tests for skill tool
  */
 
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -283,7 +283,7 @@ describe("skillTool", () => {
         expect(loaded.success && loaded.output.output).toContain(
           "## Getting started\nSee references/demo.md"
         );
-        expect(loaded.success && loaded.output.output).toContain(dir);
+        expect(loaded.success && loaded.output.output).toContain(await realpath(dir));
         expect(loaded.success && loaded.output.output).toContain("Node.js");
       } finally {
         await rm(cwd, { recursive: true, force: true });
