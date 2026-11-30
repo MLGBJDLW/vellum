@@ -11,6 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { defineTool, fail, ok } from "../types/index.js";
+import { validatePath } from "./utils/index.js";
 
 /** Base path for memory storage relative to working directory */
 const MEMORY_BASE_PATH = ".vellum/memory";
@@ -140,6 +141,9 @@ export const saveMemoryTool = defineTool({
     // Build file path
     const memoryDir = join(ctx.workingDir, MEMORY_BASE_PATH, namespace);
     const memoryFilePath = join(memoryDir, `${key}.json`);
+
+    const checked = validatePath(memoryFilePath, ctx.workingDir);
+    if (!checked.valid) return fail(checked.error ?? "Invalid memory path");
 
     // Check permission for write operation
     const hasPermission = await ctx.checkPermission("write", memoryFilePath);

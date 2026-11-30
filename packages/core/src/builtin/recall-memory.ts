@@ -7,11 +7,12 @@
  * @module builtin/recall-memory
  */
 
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { defineTool, fail, ok } from "../types/index.js";
 import type { SavedMemoryEntry } from "./save-memory.js";
+import { validatePath } from "./utils/index.js";
 
 /** Base path for memory storage relative to working directory */
 const MEMORY_BASE_PATH = ".vellum/memory";
@@ -35,7 +36,10 @@ export const recallMemoryParamsSchema = z.object({
       KEY_PATTERN,
       "Key must be alphanumeric with optional dashes, cannot start or end with dash"
     )
-    .describe("Memory key to retrieve"),
+    .optional()
+    .describe("Exact memory key. Omit to browse saved keys."),
+  query: z.string().optional().describe("Filter listed keys by substring"),
+  after: z.string().optional().describe("List keys after this pagination cursor"),
   /** Namespace to look in (default: 'default') */
   namespace: z
     .string()
@@ -64,7 +68,9 @@ export interface RecallMemoryOutput {
   /** ISO timestamp when memory was last updated (if found) */
   updatedAt?: string;
   /** Memory key */
-  key: string;
+  key?: string;
+  keys?: string[];
+  nextAfter?: string;
   /** Namespace searched */
   namespace: string;
 }
@@ -97,7 +103,7 @@ export interface RecallMemoryOutput {
 export const recallMemoryTool = defineTool<typeof recallMemoryParamsSchema, RecallMemoryOutput>({
   name: "recall_memory",
   description:
-    "Retrieve a previously saved memory by key. Returns { found: false } if the memory doesn't exist. Memories are stored in .vellum/memory/{namespace}/{key}.json.",
+    "Browse saved memory keys, search keys by substring, or retrieve an exact key. Returns { found: false } if the memory doesn't exist. Memories are stored in .vellum/memory/{namespace}/{key}.json.",
   parameters: recallMemoryParamsSchema,
   kind: "read",
   category: "memory",
@@ -111,9 +117,34 @@ export const recallMemoryTool = defineTool<typeof recallMemoryParamsSchema, Reca
     const { key, namespace = DEFAULT_NAMESPACE } = input;
 
     // Build file path
-    const memoryFilePath = join(ctx.workingDir, MEMORY_BASE_PATH, namespace, `${key}.json`);
+    const directory = join(ctx.workingDir, MEMORY_BASE_PATH, namespace);
+    const target = key === undefined ? directory : join(directory, `${key}.json`);
+    const path = validatePath(target, ctx.workingDir);
+    if (!path.valid) return fail(path.error ?? "Invalid memory path");
+    const memoryFilePath = path.sanitizedPath;
 
     try {
+      if (key === undefined) {
+        const query = input.query?.toLowerCase() ?? "";
+        const entries = await readdir(memoryFilePath, { withFileTypes: true });
+        const matched = entries
+          .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+          .map((entry) => entry.name.slice(0, -5))
+          .filter(
+            (name) =>
+              KEY_PATTERN.test(name) &&
+              name.toLowerCase().includes(query) &&
+              (!input.after || name > input.after)
+          )
+          .sort();
+        const keys = matched.slice(0, 100);
+        return ok({
+          found: keys.length > 0,
+          keys,
+          namespace,
+          ...(matched.length > keys.length && { nextAfter: keys.at(-1) }),
+        });
+      }
       // Try to read the memory file
       const content = await readFile(memoryFilePath, { encoding: "utf-8" });
       const memoryEntry = JSON.parse(content) as SavedMemoryEntry;
@@ -131,6 +162,7 @@ export const recallMemoryTool = defineTool<typeof recallMemoryParamsSchema, Reca
       if (error instanceof Error) {
         const nodeError = error as NodeJS.ErrnoException;
         if (nodeError.code === "ENOENT") {
+          if (key === undefined) return ok({ found: false, keys: [], namespace });
           // Memory not found - this is NOT an error, just return found: false
           return ok({
             found: false,
