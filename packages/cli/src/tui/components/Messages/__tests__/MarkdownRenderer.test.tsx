@@ -4,8 +4,12 @@
  * @module tui/components/Messages/__tests__/MarkdownRenderer.test
  */
 
-import { render } from "ink-testing-library";
-import { describe, expect, it } from "vitest";
+import { Box } from "ink";
+import { cleanup, render } from "ink-testing-library";
+import { act } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LayoutPositionProvider } from "../../../context/LayoutPositionContext.js";
+import * as highlighter from "../../../services/syntax-highlighter.js";
 import { ThemeProvider } from "../../../theme/index.js";
 import { MarkdownRenderer } from "../MarkdownRenderer.js";
 
@@ -13,10 +17,67 @@ import { MarkdownRenderer } from "../MarkdownRenderer.js";
  * Wrap component with ThemeProvider for testing.
  */
 function renderWithTheme(ui: React.ReactElement) {
-  return render(<ThemeProvider>{ui}</ThemeProvider>);
+  let screen: ReturnType<typeof render> | undefined;
+  act(() => {
+    screen = render(<ThemeProvider>{ui}</ThemeProvider>);
+  });
+  if (!screen) throw new Error("Test renderer did not initialize");
+  return screen;
 }
 
+afterEach(() => {
+  act(() => cleanup());
+  vi.restoreAllMocks();
+});
+
 describe("MarkdownRenderer", () => {
+  it("renders GFM tables with escaped pipes and stacks cells in a narrow pane", () => {
+    const content = [
+      "Name | Value | Note",
+      "--- | --- | ---",
+      "条目 | A\\|B | **OK**",
+      "",
+      "After",
+    ].join("\n");
+    const view = (width: number) => (
+      <LayoutPositionProvider contentBounds={{ top: 0, left: 0, width, height: 20 }}>
+        <Box width={width}>
+          <MarkdownRenderer content={content} compact />
+        </Box>
+      </LayoutPositionProvider>
+    );
+    const wide = renderWithTheme(view(72)).lastFrame() ?? "";
+    expect(wide).toMatch(/Name\s+Value\s+Note/);
+    expect(wide).toMatch(/条目\s+A\|B\s+OK/);
+    const narrow = renderWithTheme(view(22)).lastFrame() ?? "";
+    expect(narrow).toMatch(/Name 条目\s+Value A\|B\s+Note OK/);
+    expect(narrow).toContain("After");
+    expect(narrow).not.toContain("---");
+  });
+
+  it("highlights a completed fence once and keeps live and oversized code readable", async () => {
+    await highlighter.initializeHighlighter();
+    const highlight = vi.spyOn(highlighter, "highlightCodeSync");
+    const renderCode = (content: string, streaming: boolean) => (
+      <ThemeProvider>
+        <MarkdownRenderer content={content} isStreaming={streaming} cursorBlink={false} compact />
+      </ThemeProvider>
+    );
+    const code = "const value = 1;";
+    const fence = `~~~ts\n${code}`;
+    const screen = renderWithTheme(renderCode(fence, true));
+    expect(screen.lastFrame()).toContain(code);
+    expect(screen.lastFrame()).toContain("▊");
+    expect(highlight).not.toHaveBeenCalled();
+    await act(async () => screen.rerender(renderCode(`${fence}\n~~~\n\nMore`, true)));
+    expect(highlight).toHaveBeenCalledWith(code, { lang: "ts" });
+    await act(async () => screen.rerender(renderCode(`${fence}\n~~~\n\nMore text`, false)));
+    expect(highlight).toHaveBeenCalledTimes(1);
+    const big = `${"item\n".repeat(300)}last-line`;
+    await act(async () => screen.rerender(renderCode(`~~~ts\n${big}\n~~~`, false)));
+    expect(screen.lastFrame()).toContain("last-line");
+    expect(highlight).toHaveBeenCalledTimes(1);
+  });
   describe("headers", () => {
     it("renders h1 headers with bold styling", () => {
       const { lastFrame } = renderWithTheme(<MarkdownRenderer content="# Hello World" />);
