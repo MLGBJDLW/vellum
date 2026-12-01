@@ -8,8 +8,8 @@
  */
 
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import EN_TRANSLATIONS from "../../../../../locales/en/tui.json" with { type: "json" };
-import ZH_TRANSLATIONS from "../../../../../locales/zh/tui.json" with { type: "json" };
+import EN_TRANSLATIONS from "./locales/en/tui.json" with { type: "json" };
+import ZH_TRANSLATIONS from "./locales/zh/tui.json" with { type: "json" };
 import type { TranslationFunction, UseTUITranslationReturn } from "./types.js";
 
 /**
@@ -212,4 +212,15 @@ export function commandDescription(
   return command.kind === "builtin" && dict
     ? (getNestedValue(dict, `commands.descriptions.${command.name}`) ?? command.description)
     : command.description;
+}
+
+/** Preserve contributed lesson and tip text when the current locale has no translation. */
+export function guideText(
+  id: string,
+  field: "title" | "content" | "description" | "hint",
+  fallback: string
+): string {
+  const key = `guide.${id}.${field}`;
+  const value = translate(key);
+  return value === key ? fallback : value;
 }

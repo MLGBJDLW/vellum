@@ -25,39 +25,16 @@ export const basicsLesson: Lesson = {
     {
       id: "basics-welcome",
       title: "Welcome to Vellum",
-      content: `
-Welcome to Vellum! 🎉
-
-Vellum is an AI-powered coding assistant that helps you write, debug,
-and understand code faster.
-
-This tutorial will teach you the basics:
-• How to interact with the AI
-• How to use slash commands
-• How to get the most out of Vellum
-
-Press Enter to continue...
-      `.trim(),
+      content:
+        "Start in orch with a research, writing, analysis, organizing, or coding task. Give the assistant an objective and any files it should use. Run /tutorial continue to advance.",
       action: "read",
       estimatedDuration: 30,
     },
     {
       id: "basics-chat",
       title: "Chatting with the AI",
-      content: `
-**Talking to Vellum**
-
-Simply type your question or request in natural language:
-
-• "Explain this function"
-• "Write a unit test for this code"
-• "Fix the bug in line 42"
-• "Refactor this to use async/await"
-
-The AI understands context from your project and current file.
-
-💡 Tip: Be specific about what you want for better results!
-      `.trim(),
+      content:
+        "Describe the result in your own words. For example, ask the assistant to read the meeting notes in the workspace and group action items by owner.",
       action: "read",
       hint: "Try asking the AI to explain something simple",
       estimatedDuration: 45,
@@ -83,15 +60,8 @@ This shows all available commands and their descriptions.
     {
       id: "basics-clear",
       title: "Clearing the Screen",
-      content: `
-**The /clear Command**
-
-To clear the conversation history and start fresh:
-
-Try typing: /clear
-
-Your previous conversation remains available through /resume.
-      `.trim(),
+      content:
+        "Use /clear to clear the conversation display. Use /new to start a separate session.",
       action: "command",
       command: "/clear",
       expectedOutcome: "The screen should be cleared",
@@ -114,22 +84,8 @@ and delegate work as needed. Use /mode to see available workflows.
     {
       id: "basics-complete",
       title: "Basics Complete!",
-      content: `
-🎉 **Congratulations!**
-
-You've learned the basics of Vellum:
-
-✅ How to chat with the AI
-✅ How to use slash commands
-✅ How to get help
-✅ Understanding modes
-
-**Next Steps:**
-• Try the "Tools" tutorial to learn about available tools
-• Try the "Modes" tutorial for advanced mode usage
-
-Happy coding! 🚀
-      `.trim(),
+      content:
+        "You can submit a task and find commands. Run /tutorial next to learn about tools and approvals.",
       action: "complete",
       estimatedDuration: 15,
     },

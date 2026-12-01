@@ -61,7 +61,7 @@ describe("first-run layout in an 80 by 24 terminal", () => {
 
   it("keeps the welcome message and continue controls visible", async () => {
     const { lastFrame, unmount } = renderStep("welcome");
-    await vi.waitFor(() => expect(lastFrame()).toContain("personal AI assistant"));
+    await vi.waitFor(() => expect(lastFrame()).toContain("Choose a provider"));
     expect(lastFrame()).toContain("Enter: Continue");
     expect(lastFrame()?.split("\n").length).toBeLessThanOrEqual(24);
     unmount();

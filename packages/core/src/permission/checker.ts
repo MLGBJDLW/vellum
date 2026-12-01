@@ -9,6 +9,8 @@
  * @module @vellum/core/permission
  */
 
+import { isAbsolute } from "node:path";
+import { isWithinWorkingDir } from "../builtin/utils/path-security.js";
 import type { PermissionChecker, PermissionDecision } from "../tool/executor.js";
 import type { ToolContext } from "../types/tool.js";
 
@@ -239,13 +241,29 @@ export class DefaultPermissionChecker implements PermissionChecker {
         return toolGroupResult;
       }
     }
+    // The built-in reader asks once, after resolving the exact file to open.
+    if (
+      toolName === "read_file" &&
+      context.approveExternalRead &&
+      pattern &&
+      isAbsolute(pattern) &&
+      !isWithinWorkingDir(pattern, context.workingDir)
+    ) {
+      return {
+        decision: "allow",
+        source: "default",
+        reason: "External read requires exact-path approval",
+        cached: false,
+      };
+    }
     // Automatic decisions yield back to the operator when a configured budget is reached.
     const session = this.#checkSessionCache(permissionType, pattern);
     const automatic =
       !danger &&
       toolGroupResult?.autoApprove &&
       permissionType !== "delete" &&
-      permissionType !== "mcp"
+      permissionType !== "mcp" &&
+      permissionType !== "external_directory"
         ? toolGroupResult
         : (session ?? (!danger ? configResult : undefined));
     if (
@@ -366,7 +384,7 @@ export class DefaultPermissionChecker implements PermissionChecker {
 
     // Check against tool groups
     const result: ToolGroupCheckResult = isToolAllowedByGroups(
-      toolName,
+      toolName === "read_external_file" ? "read_file" : toolName,
       filePath,
       this.#toolGroups
     );
@@ -403,6 +421,7 @@ export class DefaultPermissionChecker implements PermissionChecker {
     const lowerName = toolName.toLowerCase();
     // A server-selected name like mcp:server/write_file must retain MCP permissions.
     if (lowerName.startsWith("mcp:")) return "mcp";
+    if (lowerName === "read_external_file") return "external_directory";
     if (lowerName === "delete_file" || lowerName === "delete") return "delete";
 
     if (
@@ -465,6 +484,7 @@ export class DefaultPermissionChecker implements PermissionChecker {
         }
         break;
       case "edit":
+      case "external_directory":
       case "delete":
         // Use file path for pattern
         if (typeof p.path === "string") {
@@ -493,7 +513,11 @@ export class DefaultPermissionChecker implements PermissionChecker {
     params: unknown,
     permissionType: PermissionType
   ): PermissionResolutionResult | null {
-    if (permissionType === "edit" || permissionType === "delete") {
+    if (
+      permissionType === "edit" ||
+      permissionType === "delete" ||
+      permissionType === "external_directory"
+    ) {
       const p = (params ?? {}) as Record<string, unknown>;
       const paths = [
         p.path,
@@ -549,6 +573,14 @@ export class DefaultPermissionChecker implements PermissionChecker {
   ): PermissionResolutionResult | null {
     const result = this.#sessionManager.has({ type: permissionType, pattern });
 
+    if (
+      permissionType === "external_directory" &&
+      result.level === "allow" &&
+      (result.entry?.pattern !== pattern ||
+        result.entry?.metadata?.literal !== true ||
+        result.entry.source !== "user")
+    )
+      return null;
     if (result.hasPermission && result.level) {
       return {
         decision: this.#levelToDecision(result.level),
@@ -574,6 +606,8 @@ export class DefaultPermissionChecker implements PermissionChecker {
         typeof serverRule === "object" && tool
           ? Wildcard.resolvePermission(tool, serverRule)
           : serverRule || undefined;
+    } else if (permissionType === "external_directory") {
+      patternPermission = config.external_directory === "deny" ? "deny" : "ask";
     } else if (permissionType === "delete") {
       patternPermission = config.edit === "deny" ? "deny" : "ask";
     } else if (permissionType !== "mcp") {

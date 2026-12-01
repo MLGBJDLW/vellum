@@ -63,7 +63,7 @@ export const BUILTIN_TIPS: Tip[] = [
   {
     id: "tip-feature-multiline",
     title: "Multi-line Input",
-    content: "Use \\ at the end of a line for multi-line input.",
+    content: "Paste a multi-line task and press Enter to submit it.",
     category: "features",
     trigger: {
       minFeatureUsage: 3,
@@ -105,7 +105,8 @@ export const BUILTIN_TIPS: Tip[] = [
   {
     id: "tip-practice-specific",
     title: "Be Specific",
-    content: "More specific requests get better results. Include file names and line numbers!",
+    content:
+      "Include your source material, preferred output format, and a way to check the result.",
     category: "best-practices",
     trigger: {
       minFeatureUsage: 5,
@@ -118,7 +119,7 @@ export const BUILTIN_TIPS: Tip[] = [
   {
     id: "tip-practice-context",
     title: "Provide Context",
-    content: "Share error messages and relevant code for better debugging help.",
+    content: "Share the relevant files, data, or error messages for the task.",
     category: "best-practices",
     trigger: {
       modes: ["debug"],
@@ -176,7 +177,8 @@ export const BUILTIN_TIPS: Tip[] = [
   {
     id: "tip-perf-focus",
     title: "Stay Focused",
-    content: "Break large tasks into smaller, focused requests.",
+    content:
+      "Give orch the objective and success criteria. It can divide the work and combine the results.",
     category: "performance",
     trigger: {
       minFeatureUsage: 20,

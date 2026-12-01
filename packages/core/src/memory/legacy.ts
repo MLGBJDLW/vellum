@@ -1,4 +1,5 @@
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { validatePath } from "../builtin/utils/path-security.js";
 import { MemoryEntrySchema, type ProjectMemory } from "./types.js";
@@ -8,6 +9,44 @@ export function memoryKey(namespace: string, key: string) {
 }
 
 export const memoryName = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
+
+class MemorySizeLimit extends Error {}
+
+export async function readMemoryFile(path: string, root: string, limit = 32 * 1024 * 1024) {
+  const checked = validatePath(path, root);
+  if (!checked.valid) throw new Error("Invalid memory file path");
+  const before = await lstat(path, { bigint: true });
+  if (!before.isFile() || before.nlink !== 1n) throw new Error("Invalid memory store file");
+  const file = await open(
+    checked.sanitizedPath,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+  );
+  try {
+    const current = await file.stat({ bigint: true });
+    const confirmed = validatePath(path, root);
+    if (
+      !confirmed.valid ||
+      confirmed.sanitizedPath !== checked.sanitizedPath ||
+      !current.isFile() ||
+      current.nlink !== 1n ||
+      current.dev !== before.dev ||
+      current.ino !== before.ino
+    )
+      throw new Error("Memory file changed during read");
+    if (current.size > BigInt(limit))
+      throw new MemorySizeLimit("Memory store exceeds the read budget");
+    const bytes = Buffer.alloc(Number(current.size));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) throw new Error("Memory file changed during read");
+      offset += bytesRead;
+    }
+    return { text: bytes.toString("utf8"), date: current.mtime, size: bytes.length };
+  } finally {
+    await file.close();
+  }
+}
 
 /** Import previous tool JSON and Markdown records once. Their original files remain available to older clients. */
 export async function importLegacyMemory(root: string, memory: ProjectMemory) {
@@ -22,14 +61,9 @@ export async function importLegacyMemory(root: string, memory: ProjectMemory) {
   );
   let bytes = 0;
   const bounded = async (file: string) => {
-    const checked = validatePath(file, root);
-    if (!checked.valid) throw new Error("Invalid legacy memory file");
-    const stat = await lstat(file);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024 * 1024)
-      throw new Error("Invalid legacy memory record");
-    bytes += stat.size;
-    if (bytes > 32 * 1024 * 1024) throw new Error("Legacy memory exceeds the import budget");
-    return { text: await readFile(checked.sanitizedPath, "utf8"), date: stat.mtime };
+    const record = await readMemoryFile(file, root, 32 * 1024 * 1024 - bytes);
+    bytes += record.size;
+    return record;
   };
   for (const ns of namespaces) {
     if (!ns.isDirectory() || !memoryName.test(ns.name)) continue;
@@ -50,7 +84,8 @@ export async function importLegacyMemory(root: string, memory: ProjectMemory) {
           createdAt: record.storedAt,
           updatedAt: record.updatedAt,
         });
-      } catch {
+      } catch (error) {
+        if (error instanceof MemorySizeLimit) throw error;
         invalid.add(key);
       }
     }
@@ -74,6 +109,7 @@ export async function importLegacyMemory(root: string, memory: ProjectMemory) {
           updatedAt: date,
         });
     } catch (error) {
+      if (error instanceof MemorySizeLimit) throw error;
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") invalid.add(key);
     }
   }

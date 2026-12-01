@@ -7,7 +7,12 @@ const maxExpanded = 48 * 1024 * 1024;
 const maxText = 4 * 1024 * 1024;
 
 async function readDocument() {
-  const file = workerData.file ?? (await open(workerData.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)));
+  const file =
+    workerData.file ??
+    (await open(
+      workerData.path,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+    ));
   try {
     const info = await file.stat();
     if (!info.isFile()) throw new Error("Select a regular document file.");

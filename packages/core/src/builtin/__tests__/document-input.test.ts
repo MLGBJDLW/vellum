@@ -110,12 +110,14 @@ it("closes the real document worker on cancellation and on its deadline", async 
     );
     const controller = new AbortController();
     const running = extractDocument(file, ".docx", controller.signal);
+    await Promise.resolve();
     controller.abort();
     await expect(running).rejects.toThrow("cancelled");
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const deadline = expect(
       extractDocument(file, ".docx", new AbortController().signal)
     ).rejects.toThrow("timed out");
+    await Promise.resolve();
     vi.advanceTimersByTime(30_000);
     await deadline;
     expect(stop).toHaveBeenCalledTimes(2);

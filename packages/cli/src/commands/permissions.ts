@@ -16,7 +16,8 @@ const descriptions: Record<ApprovalPolicy, string> = {
 
 export function createPermissionsCommand(
   current: () => ApprovalPolicy,
-  apply: (policy: ApprovalPolicy) => string
+  apply: (policy: ApprovalPolicy) => string,
+  revoke: () => void
 ): SlashCommand {
   return {
     name: "permissions",
@@ -27,10 +28,13 @@ export function createPermissionsCommand(
     positionalArgs: [
       { name: "policy", type: "string", description: "Approval policy", required: false },
     ],
-    subcommands: APPROVAL_POLICIES.map((name) => ({
-      name,
-      description: translate(`approvalPolicy.${descriptions[name]}`),
-    })),
+    subcommands: [
+      ...APPROVAL_POLICIES.map((name) => ({
+        name,
+        description: translate(`approvalPolicy.${descriptions[name]}`),
+      })),
+      { name: "revoke", description: translate("approvalPolicy.revoke") },
+    ],
     execute: async ({ parsedArgs }) => {
       const choose = (value: unknown): CommandResult => {
         const result = ApprovalPolicySchema.safeParse(value);
@@ -39,6 +43,10 @@ export function createPermissionsCommand(
           : error("INVALID_ARGUMENT", `Choose ${APPROVAL_POLICIES.join(", ")}.`);
       };
       const policy = parsedArgs.positional[0];
+      if (policy === "revoke") {
+        revoke();
+        return success(translate("approvalPolicy.revoked"));
+      }
       if (policy !== undefined) return choose(policy);
       const ordered = [current(), ...APPROVAL_POLICIES.filter((item) => item !== current())];
       const options = ordered.map(

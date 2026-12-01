@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import lockfile from "proper-lockfile";
 import { validatePath } from "../builtin/utils/path-security.js";
-import { importLegacyMemory } from "./legacy.js";
+import { importLegacyMemory, readMemoryFile } from "./legacy.js";
 
 import {
   type MemoryConfig,
@@ -291,10 +291,8 @@ export class ProjectMemoryService implements IProjectMemoryService {
     if (!checked.valid) throw new Error("Invalid memory store path");
     let memory: ProjectMemory;
     try {
-      const info = await lstat(this.memoryFilePath);
-      if (!info.isFile() || info.nlink !== 1 || info.size > 32 * 1024 * 1024)
-        throw new Error("Invalid memory store file");
-      memory = ProjectMemorySchema.parse(JSON.parse(await readFile(checked.sanitizedPath, "utf8")));
+      const { text } = await readMemoryFile(this.memoryFilePath, this.root);
+      memory = ProjectMemorySchema.parse(JSON.parse(text));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       const now = new Date();

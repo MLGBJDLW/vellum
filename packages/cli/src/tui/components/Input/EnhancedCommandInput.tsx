@@ -286,7 +286,7 @@ export function EnhancedCommandInput({
   const { navigateHistory, resetNavigation } = shellMode ? shellHistory : chatHistory;
   const attachments = useImagePaste();
   const handleEditorKey = (input: string, key: Key, draft: string) => {
-    if (!shellModeRef.current && key.ctrl && input.toLowerCase() === "v") {
+    if (!shellModeRef.current && (key.ctrl || key.meta) && input.toLowerCase() === "v") {
       void attachments.pasteClipboard();
       return true;
     }

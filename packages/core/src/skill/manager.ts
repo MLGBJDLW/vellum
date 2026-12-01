@@ -505,7 +505,7 @@ export class SkillManager {
     for (const skill of skills) {
       const compatibility = skill.frontmatter.compatibility;
 
-      if (compatibility?.tools && compatibility.tools.length > 0) {
+      if (compatibility?.tools) {
         allowedSets.push(new Set(compatibility.tools));
       }
 

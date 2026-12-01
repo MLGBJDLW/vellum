@@ -460,7 +460,9 @@
     "sug": "Ask before changes and commands",
     "auto": "Allow workspace edits, ask about commands",
     "request": "Use the default rules and ask for other operations",
-    "full": "Automatically approve most operations in trusted workspaces"
+    "full": "Automatically approve most operations in trusted workspaces",
+    "revoke": "Forget approvals for this session",
+    "revoked": "Session approvals cleared."
   },
   "settingsPanel": {
     "categories": {

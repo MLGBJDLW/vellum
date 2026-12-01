@@ -10,6 +10,8 @@ See [GitHub Releases](https://github.com/MLGBJDLW/vellum/releases) for tagged so
 - Resume saved chats after clearing the screen, search newly saved conversations, and use workspace mentions in a prompt.
 - Preserve parallel tool receipts and restore progress across delegated tasks.
 - Restrict workspace file operations, MCP grants, skill discovery, and browser network access.
+- Read office documents and screenshots, manage background shells, and recall project or personal notes.
+- Discover MCP tools and resources on demand, refresh OAuth sessions, and interrupt a delegated task with updated instructions.
 
 ## [0.1.0] - 2025-01-22
 

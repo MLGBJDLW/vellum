@@ -174,7 +174,7 @@ describe("PermissionDialog", () => {
       );
 
       // Translation key is used in tests
-      expect(lastFrame()).toContain("permission.requestTitle");
+      expect(lastFrame()).toContain("Tool Permission Request");
     });
 
     it("displays tool name", () => {
@@ -191,7 +191,7 @@ describe("PermissionDialog", () => {
 
       expect(lastFrame()).toContain("read_file");
       // Translation key is used in tests
-      expect(lastFrame()).toContain("permission.tool");
+      expect(lastFrame()).toContain("Tool:");
     });
 
     it("displays tool parameters when present", () => {
@@ -210,7 +210,7 @@ describe("PermissionDialog", () => {
       );
 
       // Translation key is used in tests
-      expect(lastFrame()).toContain("permission.parameters");
+      expect(lastFrame()).toContain("Parameters:");
       expect(lastFrame()).toContain("path");
       expect(lastFrame()).toContain("/test/file.txt");
     });
@@ -228,7 +228,7 @@ describe("PermissionDialog", () => {
       );
 
       // Translation key should not be present
-      expect(lastFrame()).not.toContain("permission.parameters");
+      expect(lastFrame()).not.toContain("Parameters:");
     });
   });
 
@@ -247,7 +247,7 @@ describe("PermissionDialog", () => {
 
       expect(lastFrame()).toContain("[y/Enter]");
       // Translation key is used in tests
-      expect(lastFrame()).toContain("permission.approve");
+      expect(lastFrame()).toContain("Approve");
     });
 
     it("displays reject keybinding hint", () => {
@@ -264,7 +264,7 @@ describe("PermissionDialog", () => {
 
       expect(lastFrame()).toContain("[n/Esc]");
       // Translation key is used in tests
-      expect(lastFrame()).toContain("permission.reject");
+      expect(lastFrame()).toContain("Reject");
     });
 
     it("displays always allow hint when onApproveAlways is provided", () => {
@@ -282,7 +282,7 @@ describe("PermissionDialog", () => {
 
       expect(lastFrame()).toContain("[a]");
       // Translation key is used in tests
-      expect(lastFrame()).toContain("permission.alwaysAllow");
+      expect(lastFrame()).toContain("Always Allow");
     });
 
     it("does not display always allow hint when onApproveAlways is not provided", () => {
@@ -298,7 +298,7 @@ describe("PermissionDialog", () => {
       );
 
       // Translation key should not be present
-      expect(lastFrame()).not.toContain("permission.alwaysAllow");
+      expect(lastFrame()).not.toContain("Always Allow");
     });
   });
 
@@ -326,7 +326,7 @@ describe("PermissionDialog", () => {
 
       expect(lastFrame()).toContain("[y/Enter]");
       // Translation key is used in tests
-      expect(lastFrame()).toContain("permission.approve");
+      expect(lastFrame()).toContain("Approve");
     });
 
     it("renders always allow option when onApproveAlways callback is provided", () => {
@@ -344,7 +344,7 @@ describe("PermissionDialog", () => {
 
       expect(lastFrame()).toContain("[a]");
       // Translation key is used in tests
-      expect(lastFrame()).toContain("permission.alwaysAllow");
+      expect(lastFrame()).toContain("Always Allow");
     });
 
     it("does not render always allow option when callback is not provided", () => {
@@ -360,7 +360,7 @@ describe("PermissionDialog", () => {
       );
 
       // Translation key should not be present
-      expect(lastFrame()).not.toContain("permission.alwaysAllow");
+      expect(lastFrame()).not.toContain("Always Allow");
     });
   });
 
@@ -387,7 +387,7 @@ describe("PermissionDialog", () => {
 
       expect(lastFrame()).toContain("[n/Esc]");
       // Translation key is used in tests
-      expect(lastFrame()).toContain("permission.reject");
+      expect(lastFrame()).toContain("Reject");
     });
   });
 
@@ -415,7 +415,7 @@ describe("PermissionDialog", () => {
       );
 
       // Translation key is used in tests
-      expect(frame1()).toContain("permission.requestTitle");
+      expect(frame1()).toContain("Tool Permission Request");
 
       // Should render without errors when isFocused is explicitly true
       const { lastFrame: frame2 } = renderWithTheme(
@@ -429,7 +429,7 @@ describe("PermissionDialog", () => {
       );
 
       // Translation key is used in tests
-      expect(frame2()).toContain("permission.requestTitle");
+      expect(frame2()).toContain("Tool Permission Request");
     });
 
     it("uses isFocused=true by default", () => {
@@ -446,7 +446,7 @@ describe("PermissionDialog", () => {
       );
 
       // Translation key is used in tests
-      expect(lastFrame()).toContain("permission.requestTitle");
+      expect(lastFrame()).toContain("Tool Permission Request");
     });
   });
 
@@ -474,7 +474,7 @@ describe("PermissionDialog", () => {
       );
 
       // Translation key is used in tests
-      expect(frame1()).toContain("permission.requestTitle");
+      expect(frame1()).toContain("Tool Permission Request");
 
       const { lastFrame: frame2 } = renderWithTheme(
         <PermissionDialog
@@ -486,7 +486,7 @@ describe("PermissionDialog", () => {
       );
 
       // Translation key is used in tests
-      expect(frame2()).toContain("permission.requestTitle");
+      expect(frame2()).toContain("Tool Permission Request");
     });
   });
 

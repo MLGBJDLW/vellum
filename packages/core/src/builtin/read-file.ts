@@ -14,6 +14,7 @@ import { Worker } from "node:worker_threads";
 import { z } from "zod";
 
 import { ProtectedFilesManager } from "../permission/protected-files.js";
+import { Semaphore } from "../tool/batch.js";
 import { defineTool, fail, ok } from "../types/index.js";
 import { detectMimeTypeFromExtension, readImageFile } from "../vision/utils.js";
 import { isWithinWorkingDir, validatePath } from "./utils/index.js";
@@ -37,37 +38,44 @@ const WARNING_FILE_SIZE_BYTES = 100 * 1024;
  */
 const CHARS_PER_TOKEN = 4;
 
+const documentSlots = new Semaphore(2);
+
 export async function extractDocument(
   path: string,
   format: string,
   signal: AbortSignal,
   file?: FileHandle
 ): Promise<string> {
-  signal.throwIfAborted();
-  const worker = new Worker(new URL("./document-worker.mjs", import.meta.url), {
-    workerData: { path, format, file },
-    transferList: file ? [file] : [],
-    resourceLimits: { maxOldGenerationSizeMb: 192 },
-    execArgv: [],
-  });
+  await documentSlots.acquire(signal);
   try {
-    return await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Document extraction timed out.")), 30_000);
-      const onAbort = () => reject(new Error("Document extraction cancelled."));
-      signal.addEventListener("abort", onAbort, { once: true });
-      worker.once("exit", () => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", onAbort);
-        reject(new Error("Document reader exited before returning text."));
-      });
-      worker.once("error", reject);
-      worker.once("message", (message: { text?: string; error?: string }) => {
-        if (message.text !== undefined) resolve(message.text);
-        else reject(new Error(message.error ?? "Document extraction failed."));
-      });
+    signal.throwIfAborted();
+    const worker = new Worker(new URL("./document-worker.mjs", import.meta.url), {
+      workerData: { path, format, file },
+      transferList: file ? [file] : [],
+      resourceLimits: { maxOldGenerationSizeMb: 192 },
+      execArgv: [],
     });
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Document extraction timed out.")), 30_000);
+        const onAbort = () => reject(new Error("Document extraction cancelled."));
+        signal.addEventListener("abort", onAbort, { once: true });
+        worker.once("exit", () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", onAbort);
+          reject(new Error("Document reader exited before returning text."));
+        });
+        worker.once("error", reject);
+        worker.once("message", (message: { text?: string; error?: string }) => {
+          if (message.text !== undefined) resolve(message.text);
+          else reject(new Error(message.error ?? "Document extraction failed."));
+        });
+      });
+    } finally {
+      await worker.terminate();
+    }
   } finally {
-    await worker.terminate();
+    documentSlots.release();
   }
 }
 

@@ -52,6 +52,7 @@ describe("EnhancedCommandInput terminal submission", () => {
     const png =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIA6WPR3wAAAABJRU5ErkJggg==";
     await write(screen.stdin, `\x1b[200~data:image/png;base64,${png}\x1b[201~`);
+    await vi.waitFor(() => expect(screen.lastFrame()).toContain("1 image(s) attached"));
     expect(screen.lastFrame()).not.toContain(png);
     await write(screen.stdin, "Describe the picture\r");
     expect(screen.onMessage).toHaveBeenCalledExactlyOnceWith("Describe the picture", [
