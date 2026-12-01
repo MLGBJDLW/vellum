@@ -710,6 +710,9 @@ class MCPProxyImpl implements MCPProxy {
 /**
  * Create an MCP Proxy instance.
  *
+ * @deprecated New integrations should use McpHub from @vellum/mcp.
+ * This adapter retains the original request/response MCPTransport contract.
+ *
  * Factory function that creates a proxy for communicating with MCP servers.
  * The proxy handles connection lifecycle, tool discovery, and execution.
  *

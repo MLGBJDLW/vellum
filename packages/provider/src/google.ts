@@ -815,8 +815,7 @@ export class GoogleProvider implements Provider {
               JSON.stringify({
                 hasText: "text" in part,
                 isThought,
-                thoughtValue: (part as Record<string, unknown>).thought,
-                textPreview: "text" in part && part.text ? part.text.substring(0, 100) : undefined,
+                textLength: part.text?.length,
               })
             );
           }

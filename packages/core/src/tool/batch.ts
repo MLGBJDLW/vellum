@@ -113,7 +113,7 @@ export interface BatchExecutionContext {
  * Simple semaphore for controlling concurrency.
  * Limits the number of concurrent operations.
  */
-class Semaphore {
+export class Semaphore {
   private permits: number;
   private readonly waiting: Array<() => void> = [];
 
@@ -124,15 +124,26 @@ class Semaphore {
   /**
    * Acquire a permit. Blocks if no permits are available.
    */
-  async acquire(): Promise<void> {
+  async acquire(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     if (this.permits > 0) {
       this.permits--;
       return;
     }
 
     // Wait for a permit to become available
-    return new Promise<void>((resolve) => {
-      this.waiting.push(resolve);
+    return new Promise<void>((resolve, reject) => {
+      const granted = () => {
+        signal?.removeEventListener("abort", abort);
+        resolve();
+      };
+      const abort = () => {
+        const index = this.waiting.indexOf(granted);
+        if (index >= 0) this.waiting.splice(index, 1);
+        reject(signal?.reason);
+      };
+      signal?.addEventListener("abort", abort, { once: true });
+      this.waiting.push(granted);
     });
   }
 

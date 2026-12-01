@@ -95,7 +95,7 @@ describe("LLM.stream error classification", () => {
       response.end(
         JSON.stringify({
           error: {
-            message: "Invalid schema for function 'bash': expected number",
+            message: "Invalid schema for function 'bash': data:image/png;base64,aW5saW5l",
             type: "invalid_request_error",
           },
         })
@@ -131,6 +131,7 @@ describe("LLM.stream error classification", () => {
           message: expect.stringContaining("Invalid schema for function 'bash'"),
         }),
       ]);
+      expect(JSON.stringify(events)).not.toContain("aW5saW5l");
       expect(requestCount).toBe(1);
     } finally {
       server.closeAllConnections();

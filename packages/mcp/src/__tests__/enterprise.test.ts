@@ -699,11 +699,14 @@ describe("AuditLogger", () => {
         },
       });
 
-      await logger.logToolCall("server", "tool", { key: "value" });
+      await logger.logToolCall("server", "tool", {
+        key: "value",
+        url: "data:image/png;base64,aW5saW5l",
+      });
 
       const writtenData = mockHandle.write.mock.calls[0]?.[0];
       const parsed = JSON.parse(writtenData.trim());
-      expect(parsed.arguments).toEqual({ key: "value" });
+      expect(parsed.arguments).toEqual({ key: "value", url: "[inline attachment omitted]" });
     });
   });
 

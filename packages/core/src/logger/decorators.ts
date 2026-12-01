@@ -4,6 +4,8 @@
  * @module logger/decorators
  */
 
+import { redactDataUrls } from "@vellum/shared";
+
 /**
  * Context object for tracking request lifecycle.
  * Provides requestId, timing, and serialization helpers.
@@ -67,11 +69,11 @@ export function serializeError(error: unknown): Record<string, unknown> {
   if (error instanceof Error) {
     return {
       name: error.name,
-      message: error.message,
-      stack: error.stack,
+      message: redactDataUrls(error.message),
+      stack: error.stack && redactDataUrls(error.stack),
     };
   }
-  return { raw: String(error) };
+  return { raw: redactDataUrls(String(error)) };
 }
 
 /**
@@ -122,11 +124,12 @@ function sanitizeRecursive(
 
   // Handle primitives
   if (typeof data === "string") {
-    if (data.length > maxStringLength) {
+    const safe = redactDataUrls(data);
+    if (safe.length > maxStringLength) {
       const truncated = maxStringLength - 30; // Leave room for suffix
-      return `${data.slice(0, truncated)}...[truncated ${data.length - truncated} chars]`;
+      return `${safe.slice(0, truncated)}...[truncated ${safe.length - truncated} chars]`;
     }
-    return data;
+    return safe;
   }
 
   if (typeof data === "number" || typeof data === "boolean") {

@@ -30,6 +30,7 @@ import {
   streamWithTimeout,
   type ToolDefinition,
 } from "@vellum/provider";
+import { redactDataUrls } from "@vellum/shared";
 import { z } from "zod";
 import { CONFIG_DEFAULTS } from "../config/defaults.js";
 import { getTimeout, loadConfig, parseEnvConfig } from "../config/loader.js";
@@ -462,6 +463,10 @@ export namespace LLM {
           continue;
         }
 
+        if (event.type === "error") {
+          yield { ...event, message: redactDataUrls(event.message) };
+          continue;
+        }
         yield event as LLMStreamEvent;
       }
       if (abortSignal?.aborted) yield { type: "done", stopReason: "end_turn" };
@@ -482,7 +487,7 @@ export namespace LLM {
       const errorEvent: LLMStreamEvent = {
         type: "error",
         code: classification.code.toString(),
-        message: error instanceof Error ? error.message : "Unknown streaming error",
+        message: error instanceof Error ? redactDataUrls(error.message) : "Unknown streaming error",
         retryable: classification.retryable,
         retryDelayMs: classification.retryDelayMs,
       };
