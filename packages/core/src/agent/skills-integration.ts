@@ -4,7 +4,6 @@
 // Encapsulates skills system integration: loading, matching, and prompt building.
 // Extracted from AgentLoop to improve modularity and testability.
 
-import { setSkillConfig, setSkillManager } from "../builtin/skill-tool.js";
 import type { Logger } from "../logger/logger.js";
 import type { SessionMessage } from "../session/index.js";
 import { SkillManager, type SkillManagerOptions } from "../skill/manager.js";
@@ -68,6 +67,29 @@ export class AgentSkillsIntegration {
   /** Currently active skills for this session */
   private activeSkills: SkillLoaded[] = [];
 
+  private manuallyLoaded = new Map<string, SkillLoaded>();
+
+  activate(skill: SkillLoaded): void {
+    this.manuallyLoaded.set(skill.name, skill);
+    this.activeSkills = [...this.activeSkills.filter((entry) => entry.name !== skill.name), skill];
+  }
+
+  hasToolRestrictions(): boolean {
+    return this.activeSkills.some(
+      ({ frontmatter: { compatibility } }) =>
+        compatibility?.tools !== undefined || Boolean(compatibility?.denyTools?.length)
+    );
+  }
+
+  allowsTool(name: string): boolean {
+    const matches = (tool: string) => tool.toLowerCase() === name.toLowerCase();
+    return this.activeSkills.every(
+      ({ frontmatter: { compatibility } }) =>
+        !compatibility?.denyTools?.some(matches) &&
+        (compatibility?.tools === undefined || compatibility.tools.some(matches))
+    );
+  }
+
   /** Configuration */
   private readonly config: AgentSkillsIntegrationConfig;
 
@@ -108,11 +130,6 @@ export class AgentSkillsIntegration {
         this.deps.logger?.debug("Skills System initialized", {
           skillCount: count,
         });
-        // Wire up skill-tool module
-        if (this.skillManager) {
-          setSkillManager(this.skillManager);
-        }
-        setSkillConfig(this.config.skillConfig ?? {});
       })
       .catch((error) => {
         this.deps.logger?.warn("Failed to initialize Skills System", { error });
@@ -127,9 +144,8 @@ export class AgentSkillsIntegration {
   async setWorkspace(cwd: string): Promise<void> {
     await this.skillManagerInitPromise;
     this.config.cwd = cwd;
-    this.activeSkills = [];
+    this.setActiveSkills([]);
     this.skillManager = undefined;
-    setSkillManager(null);
     await this.initialize();
   }
 
@@ -161,6 +177,7 @@ export class AgentSkillsIntegration {
    * Set active skills directly (used when skills are matched externally).
    */
   setActiveSkills(skills: SkillLoaded[]): void {
+    this.manuallyLoaded.clear();
     this.activeSkills = skills;
   }
 
@@ -186,7 +203,11 @@ export class AgentSkillsIntegration {
 
     try {
       const matchContext = this.buildSkillMatchContext();
-      this.activeSkills = await this.skillManager.getActiveSkills(matchContext);
+      const matched = await this.skillManager.getActiveSkills(matchContext);
+      this.activeSkills = [
+        ...matched.filter((skill) => !this.manuallyLoaded.has(skill.name)),
+        ...this.manuallyLoaded.values(),
+      ];
 
       if (this.activeSkills.length > 0) {
         const skillPrompt = this.skillManager.buildCombinedPrompt(this.activeSkills);

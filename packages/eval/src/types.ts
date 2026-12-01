@@ -18,7 +18,9 @@ export type TaskCategory =
   | "file:edit" // Modify existing files
   | "file:delete" // Remove files
   | "search:find" // Find code/patterns
-  | "search:explain"; // Explain code behavior
+  | "search:explain" // Explain code behavior
+  | "research:synthesis"
+  | "analysis:reconcile";
 
 /** Difficulty level for stratified reporting */
 export type Difficulty = "easy" | "medium" | "hard";

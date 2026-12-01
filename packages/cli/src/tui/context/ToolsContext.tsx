@@ -633,9 +633,11 @@ export function ToolsProvider({
   /**
    * Approve all pending tool executions
    */
+  const pendingApprovalRef = useRef(state.pendingApproval);
+  pendingApprovalRef.current = state.pendingApproval;
   const approveAll = useCallback((): void => {
-    for (const execution of state.pendingApproval) approveExecution(execution.id);
-  }, [state.pendingApproval, approveExecution]);
+    for (const execution of pendingApprovalRef.current) approveExecution(execution.id);
+  }, [approveExecution]);
 
   /**
    * Update an existing tool execution

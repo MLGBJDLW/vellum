@@ -138,6 +138,7 @@ export interface OrchestratorConfig {
 
 /** Per-delegation runtime inherited from the calling agent. */
 export interface ExecuteTaskOptions {
+  subscribeSteering?: WorkerExecutionConfig["subscribeSteering"];
   executionId?: string;
   parentSessionId?: string;
   resumeId?: string;
@@ -1227,6 +1228,7 @@ class OrchestratorCoreImpl implements OrchestratorCore {
 
         // Configure worker execution
         const execConfig: WorkerExecutionConfig = {
+          subscribeSteering: options.subscribeSteering,
           checkpoint: options.workerCheckpoint,
           onCheckpoint: options.onWorkerCheckpoint,
           onProgress: options.onProgress,

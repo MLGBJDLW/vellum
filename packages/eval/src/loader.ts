@@ -21,6 +21,8 @@ const TaskCategorySchema = z.enum([
   "file:delete",
   "search:find",
   "search:explain",
+  "research:synthesis",
+  "analysis:reconcile",
 ]);
 
 const DifficultySchema = z.enum(["easy", "medium", "hard"]);

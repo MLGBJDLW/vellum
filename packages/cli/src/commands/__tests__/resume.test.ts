@@ -12,7 +12,13 @@
  */
 
 import type { Session, SessionListService, SessionMetadata, StorageManager } from "@vellum/core";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { getGlobalLocale, setGlobalLocale } from "../../tui/i18n/tui-namespace.js";
+
+const initialLocale = getGlobalLocale();
+beforeAll(() => setGlobalLocale("zh"));
+afterAll(() => setGlobalLocale(initialLocale));
+
 import {
   createResumeCommand,
   findSessionById,
