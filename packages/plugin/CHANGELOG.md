@@ -1,5 +1,12 @@
 # @vellum/plugin
 
+## 0.1.14
+
+### Patch Changes
+
+- Updated dependencies [[`499682b`](https://github.com/MLGBJDLW/vellum/commit/499682bc1a4c51e3dbc8d0d1a545a97d1461905e)]:
+  - @vellum/core@0.4.5
+
 ## 0.1.13
 
 ### Patch Changes
