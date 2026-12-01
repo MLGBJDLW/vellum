@@ -1,5 +1,11 @@
 # @vellum/core
 
+## 0.4.5
+
+### Patch Changes
+
+- [#109](https://github.com/MLGBJDLW/vellum/pull/109) [`499682b`](https://github.com/MLGBJDLW/vellum/commit/499682bc1a4c51e3dbc8d0d1a545a97d1461905e) Thanks [@MLGBJDLW](https://github.com/MLGBJDLW)! - Honor all four approval policies in chat, delegated tasks, and headless runs. Show the selected policy in the terminal, avoid duplicate prompts for the same operation, and allow ordinary commands under full-auto in a new workspace. Project configuration and services still require workspace trust.
+
 ## 0.4.4
 
 ### Patch Changes
