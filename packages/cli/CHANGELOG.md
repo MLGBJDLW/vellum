@@ -1,5 +1,15 @@
 # @butlerw/vellum
 
+## 0.13.0
+
+### Minor Changes
+
+- [#105](https://github.com/MLGBJDLW/vellum/pull/105) [`8e138b4`](https://github.com/MLGBJDLW/vellum/commit/8e138b4065041dc9ba3e570c398739b537b2ca9a) Thanks [@MLGBJDLW](https://github.com/MLGBJDLW)! - Add interactive approval controls through the status bar, `/permissions` and `/approval`. Tool execution now uses the selected policy across the chat and delegated work. Restrict saved MCP approvals to the connected tool.
+  
+  Preserve chat history on exit and when starting a new session. Index saved conversations for search, keep tool receipts together during context compaction, and expand workspace mentions at submission. Fix parallel tool replies for Claude and Gemini, refresh the provider catalog, and handle stalled streams. Harden workspace paths, Git operations, skill discovery, and browser network requests.
+  
+  Read PDFs, office documents and images, manage background shell sessions, and use scoped project or personal memory. Authenticate MCP connections on demand, discover their tools, and send corrections to delegated workers. Add isolated research and spreadsheet-analysis evaluation tasks.
+
 ## 0.12.0
 
 ### Minor Changes
