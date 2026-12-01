@@ -220,9 +220,9 @@ const KEYWORD_TO_AGENT: Record<string, string> = {
   reorganize: "coder",
   clean: "coder",
   optimize: "coder",
-  review: "validator",
-  audit: "validator",
-  inspect: "validator",
+  review: "qa",
+  audit: "qa",
+  inspect: "qa",
   analyze: "analyst",
   examine: "analyst",
 };
@@ -466,7 +466,7 @@ function createSubtasksFromKeywords(task: string, keywords: string[]): SubtaskDe
   }
 
   // Define standard execution order for agent types
-  const agentOrder = ["analyst", "coder", "qa", "writer", "validator", "devops"];
+  const agentOrder = ["analyst", "coder", "qa", "writer", "devops"];
   const sortedAgents = [...agentCategories.keys()].sort(
     (a, b) => agentOrder.indexOf(a) - agentOrder.indexOf(b)
   );
@@ -476,8 +476,7 @@ function createSubtasksFromKeywords(task: string, keywords: string[]): SubtaskDe
     coder: ["analyst"],
     qa: ["analyst", "coder"],
     writer: ["analyst", "coder"],
-    validator: ["analyst", "coder"],
-    devops: ["analyst", "coder", "qa", "writer", "validator"],
+    devops: ["analyst", "coder", "qa", "writer"],
   };
   const ids = new Map<string, string>();
 
@@ -542,8 +541,6 @@ function createSubtaskDescription(originalTask: string, agent: string, keywords:
       return `Write and run tests: ${originalTask} (keywords: ${keywordList})`;
     case "writer":
       return `Create documentation: ${originalTask} (keywords: ${keywordList})`;
-    case "validator":
-      return `Review and audit: ${originalTask} (keywords: ${keywordList})`;
     case "devops":
       return `Deploy and release: ${originalTask} (keywords: ${keywordList})`;
     default:
@@ -564,7 +561,11 @@ export function createTaskDecomposer(): TaskDecomposer {
       const complexity = determineComplexity(keywords, task.length);
 
       // Decomposition is recommended for moderate or complex tasks
-      const shouldDecompose = complexity !== "simple" || suggestedAgents.length > 1;
+      const engineeringTask =
+        /\b(?:code|api|implement|refactor|deploy|debug|tests?|repository|feature|function|class|build|bug)\b/i.test(
+          task
+        );
+      const shouldDecompose = engineeringTask && suggestedAgents.length > 1;
 
       return {
         complexity,

@@ -3,57 +3,28 @@
 // ============================================
 // Shared tool set definitions for worker agents
 
+const read = [
+  "read_file",
+  "read_many_files",
+  "glob",
+  "search_files",
+  "codebase_search",
+  "list_dir",
+];
+const edit = ["write_file", "multi_edit", "apply_diff", "search_and_replace"];
+const inspect = ["lsp_hover", "lsp_definition", "lsp_references", "lsp_symbols", "lsp_diagnostics"];
+
 /**
  * Allowed tool names for each worker type.
  * Workers can only use tools from their allowed set.
  */
 export const WORKER_TOOL_SETS: Record<string, readonly string[]> = {
-  analyst: ["read_file", "search_files", "codebase_search", "list_dir", "lsp"],
-  architect: [
-    "read_file",
-    "write_file",
-    "search_files",
-    "codebase_search",
-    "list_dir",
-    "smart_edit",
-  ],
-  coder: [
-    "read_file",
-    "write_file",
-    "search_files",
-    "codebase_search",
-    "list_dir",
-    "bash",
-    "shell",
-    "smart_edit",
-    "apply_diff",
-    "apply_patch",
-    "search_and_replace",
-    "lsp",
-  ],
-  devops: ["read_file", "write_file", "search_files", "list_dir", "bash", "shell", "smart_edit"],
-  qa: [
-    "read_file",
-    "write_file",
-    "search_files",
-    "codebase_search",
-    "list_dir",
-    "bash",
-    "shell",
-    "smart_edit",
-    "lsp",
-  ],
-  researcher: [
-    "read_file",
-    "search_files",
-    "codebase_search",
-    "list_dir",
-    "web_fetch",
-    "web_search",
-    "fetch_tool",
-    "search_tool",
-    "doc_lookup",
-  ],
-  security: ["read_file", "search_files", "codebase_search", "list_dir", "lsp"],
-  writer: ["read_file", "write_file", "search_files", "codebase_search", "list_dir", "smart_edit"],
+  analyst: [...read, ...inspect],
+  architect: [...read, ...edit],
+  coder: [...read, ...edit, ...inspect, "apply_patch", "bash", "shell"],
+  devops: [...read, ...edit, "bash", "shell"],
+  qa: [...read, ...edit, ...inspect, "bash", "shell"],
+  researcher: [...read, "web_fetch", "web_search", "doc_lookup"],
+  security: [...read, ...inspect],
+  writer: [...read, ...edit],
 } as const;

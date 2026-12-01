@@ -72,6 +72,34 @@ function compileValue(node: Expression, known: Set<string>, depth = 0): Value {
         return () => value;
       break;
     }
+    case "TemplateLiteral": {
+      const parts = node.expressions.map((expr) => compileValue(expr, known, depth + 1));
+      return (bindings) =>
+        node.quasis
+          .map((literal, i) => {
+            const part = parts[i];
+            const value = part ? part(bindings) : "";
+            if (typeof value === "object" && value !== null) invalid("Interpolate a scalar field.");
+            return (literal.value.cooked ?? literal.value.raw) + String(value);
+          })
+          .join("");
+    }
+    case "BinaryExpression": {
+      if (node.operator !== "+" || node.left.type === "PrivateIdentifier") break;
+      const left = compileValue(node.left, known, depth + 1);
+      const right = compileValue(node.right, known, depth + 1);
+      return (bindings) => {
+        const a = left(bindings);
+        const b = right(bindings);
+        if (typeof a === "number" && typeof b === "number") return a + b;
+        if (
+          (typeof a === "string" || typeof a === "number") &&
+          (typeof b === "string" || typeof b === "number")
+        )
+          return String(a) + String(b);
+        return invalid("Use strings or numbers for addition.");
+      };
+    }
     case "UnaryExpression":
       if (
         node.operator === "-" &&
@@ -169,7 +197,7 @@ function compileCell(code: string, tools: Map<string, ToolDefinition>) {
 // replacer stops JSON.stringify before it allocates the full expanded string.
 function boundedJson(value: unknown): string {
   let units = 0;
-  return JSON.stringify(value, (key, item: unknown) => {
+  return JSON.stringify(value ?? null, (key, item: unknown) => {
     units += key.length + (typeof item === "string" ? item.length : 1) + 1;
     if (units > 1_048_576)
       invalid("Cell value exceeds 1 MiB. Select fewer fields or page the tool output.");
@@ -207,7 +235,15 @@ export async function runCodeCell(
       retainedChars += result.result.length;
       if (retainedChars > 4_194_304)
         invalid("Cell results exceed 4 MiB. Page tool reads across cells.");
-      bindings.set(step.binding, result.textOutput ? result.result : JSON.parse(result.result));
+      let value: unknown = result.result;
+      if (!result.textOutput) {
+        try {
+          value = JSON.parse(result.result);
+        } catch {
+          /* Plain text tool output. */
+        }
+      }
+      bindings.set(step.binding, value);
     }
     const value = output(bindings);
     const serialized = boundedJson(value);

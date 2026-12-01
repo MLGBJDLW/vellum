@@ -12,6 +12,7 @@ import type { Session, SessionListService, SessionMetadata, StorageManager } fro
 
 import type { CommandContext, CommandResult, SlashCommand } from "../types.js";
 import { error, pending, success } from "../types.js";
+import { sessionText } from "./text.js";
 
 // =============================================================================
 // Short ID Constants
@@ -66,7 +67,7 @@ function formatSessionDate(date: Date): string {
  */
 export function formatSessionChoice(session: SessionMetadata, index: number): string {
   const date = formatSessionDate(session.lastActive);
-  return `${index}. ${session.title} (${date}) - ${session.messageCount}条消息`;
+  return sessionText(`${index}. ${session.title} (${date}) - ${session.messageCount} messages`, `${index}. ${session.title} (${date}) - ${session.messageCount}条消息`);
 }
 
 /**
@@ -139,7 +140,7 @@ export async function selectSession(options: SessionSelectOptions): Promise<Sess
       choices.push({
         name: `── ${dir} ──`,
         value: "__separator__",
-        description: `${dirSessions.length} 个会话`,
+        description: sessionText(`${dirSessions.length} sessions`, `${dirSessions.length} 个会话`),
       });
 
       // Add sessions in this directory (up to page size)
@@ -174,7 +175,7 @@ export async function selectSession(options: SessionSelectOptions): Promise<Sess
 
   try {
     const selectedId = await select({
-      message: "选择要恢复的会话:",
+      message: sessionText("Choose a session to resume:", "选择要恢复的会话:"),
       choices: selectableChoices,
       pageSize: SESSIONS_PER_PAGE,
     });
@@ -260,31 +261,31 @@ export async function findSessionById(
     }
 
     if (matches.length === 0) {
-      return { ok: false, error: `未找到会话: ${id}` };
+      return { ok: false, error: sessionText(`Session not found: ${id}`, `未找到会话: ${id}`) };
     }
 
     if (matches.length > 1) {
       const matchList = matches.slice(0, 5).map((m) => `  ${m.id.slice(0, 8)} - ${m.title}`);
       return {
         ok: false,
-        error: `多个会话匹配 "${id}":\n${matchList.join("\n")}\n请使用更长的ID以区分`,
+        error: sessionText(`Multiple matching sessions "${id}":\n${matchList.join("\n")}\nUse a longer session ID`, `多个会话匹配 "${id}":\n${matchList.join("\n")}\n请使用更长的ID以区分`),
       };
     }
 
     // Single match - load the full session
     const firstMatch = matches[0];
     if (!firstMatch) {
-      return { ok: false, error: `未找到会话: ${id}` };
+      return { ok: false, error: sessionText(`Session not found: ${id}`, `未找到会话: ${id}`) };
     }
     try {
       const session = await storage.load(firstMatch.id);
       return { ok: true, session };
     } catch {
-      return { ok: false, error: "会话已损坏，无法恢复" };
+      return { ok: false, error: sessionText("The session is damaged and could not be restored", "会话已损坏，无法恢复") };
     }
   }
 
-  return { ok: false, error: `未找到会话: ${id}` };
+  return { ok: false, error: sessionText(`Session not found: ${id}`, `未找到会话: ${id}`) };
 }
 
 /**
@@ -309,18 +310,18 @@ export async function getMostRecentSession(
   const recent = await listService.getRecentSessions(1);
 
   if (recent.length === 0) {
-    return { ok: false, error: "没有可恢复的会话" };
+    return { ok: false, error: sessionText("No saved sessions", "没有可恢复的会话") };
   }
 
   const firstRecent = recent[0];
   if (!firstRecent) {
-    return { ok: false, error: "没有可恢复的会话" };
+    return { ok: false, error: sessionText("No saved sessions", "没有可恢复的会话") };
   }
   try {
     const session = await storage.load(firstRecent.id);
     return { ok: true, session };
   } catch {
-    return { ok: false, error: "会话已损坏，无法恢复" };
+    return { ok: false, error: sessionText("The session is damaged and could not be restored", "会话已损坏，无法恢复") };
   }
 }
 
@@ -412,7 +413,7 @@ export function createResumeCommand(
 
       // Cannot use both session ID and --last
       if (sessionId && useLast) {
-        return error("INVALID_ARGUMENT", "不能同时指定会话ID和 --last 标志", [
+        return error("INVALID_ARGUMENT", sessionText("Choose either a session ID or --last", "不能同时指定会话ID和 --last 标志"), [
           "/resume <session-id>",
           "/resume --last",
         ]);
@@ -426,39 +427,13 @@ export function createResumeCommand(
 
       // Interactive selection: when no session ID and no --last flag
       if (!sessionId && !useLast) {
-        return pending({
-          message: "正在加载会话列表...",
-          showProgress: true,
-          promise: (async (): Promise<CommandResult> => {
-            const session = await selectSession({
-              storage,
-              listService,
-              showAllDirs: searchAllDirs,
-            });
-
-            if (!session) {
-              return error("COMMAND_ABORTED", "已取消选择");
-            }
-
-            // Emit resume event
-            const eventData: ResumeSessionEventData = {
-              session,
-              usedLastFlag: false,
-            };
-            ctx.emit("session:resume", eventData);
-
-            return success(`正在恢复会话: ${session.metadata.title}`, {
-              session,
-              sessionId: session.metadata.id,
-              title: session.metadata.title,
-            });
-          })(),
-        });
+        ctx.emit("session:pick", { all: !!searchAllDirs });
+        return success();
       }
 
       // Use pending result for async operation
       return pending({
-        message: useLast ? "正在查找最近的会话..." : `正在查找会话: ${sessionId}...`,
+        message: useLast ? sessionText("Finding the latest session...", "正在查找最近的会话...") : sessionText(`Finding session: ${sessionId}...`, `正在查找会话: ${sessionId}...`),
         showProgress: true,
         promise: (async (): Promise<CommandResult> => {
           let result: SessionLookupResult;
@@ -469,11 +444,11 @@ export function createResumeCommand(
             result = await findSessionById(sessionId, lookupOptions);
           } else {
             // This should never happen due to validation above
-            return error("INTERNAL_ERROR", "无效的命令状态");
+            return error("INTERNAL_ERROR", sessionText("Invalid command state", "无效的命令状态"));
           }
 
           if (!result.ok || !result.session) {
-            return error("RESOURCE_NOT_FOUND", result.error ?? "未找到会话");
+            return error("RESOURCE_NOT_FOUND", result.error ?? sessionText("Session not found", "未找到会话"));
           }
 
           const session = result.session;
@@ -487,8 +462,8 @@ export function createResumeCommand(
 
           // Display appropriate message
           const message = useLast
-            ? `正在恢复最近的会话: ${session.metadata.title}`
-            : `正在恢复会话: ${session.metadata.title}`;
+            ? sessionText(`Resuming latest session: ${session.metadata.title}`, `正在恢复最近的会话: ${session.metadata.title}`)
+            : sessionText(`Resuming session: ${session.metadata.title}`, `正在恢复会话: ${session.metadata.title}`);
 
           return success(message, {
             session,

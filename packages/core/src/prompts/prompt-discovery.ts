@@ -249,14 +249,14 @@ export class PromptDiscovery {
    * @param name - The prompt name to find (without extension)
    * @returns The highest priority location, or null if not found
    */
-  async discoverByName(name: string): Promise<PromptLocation | null> {
+  async discoverByName(name: string, category?: PromptCategory): Promise<PromptLocation | null> {
     const sourceConfigs = this.getSourceConfigs();
 
     // Search in priority order (already sorted)
     for (const config of sourceConfigs) {
       if (!config.basePath) continue;
 
-      const location = await this.findPromptInSource(name, config);
+      const location = await this.findPromptInSource(name, config, category);
       if (location) {
         return location;
       }
@@ -361,14 +361,17 @@ export class PromptDiscovery {
    */
   private async findPromptInSource(
     name: string,
-    config: SourceConfig
+    config: SourceConfig,
+    category?: PromptCategory
   ): Promise<PromptLocation | null> {
     if (!config.basePath || !this.directoryExists(config.basePath)) {
       return null;
     }
 
     // Check in all category subdirectories
-    for (const categorySubdir of Object.values(CATEGORY_SUBDIRS)) {
+    for (const categorySubdir of category
+      ? [CATEGORY_SUBDIRS[category]]
+      : Object.values(CATEGORY_SUBDIRS)) {
       const categoryPath = join(config.basePath, categorySubdir);
       const location = this.findPromptFile(categoryPath, name, config);
       if (location) {

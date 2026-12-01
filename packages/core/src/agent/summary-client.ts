@@ -23,7 +23,7 @@ export async function summarizeHistory(
     sessionId: request.sessionId,
     messages: [{ role: "user", content: transcript }],
     system: prompt,
-    maxTokens: 2048,
+    maxTokens: 4096,
     abortSignal: signal,
   });
   let text = "";

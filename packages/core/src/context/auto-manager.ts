@@ -35,10 +35,12 @@ import {
 import { estimateTokens, truncate } from "./sliding-window.js";
 import { getThresholdConfig } from "./threshold.js";
 import { calculateTokenBudget, getModelContextWindow } from "./token-budget.js";
+import { analyzeToolPairs } from "./tool-pairing.js";
 import {
   DEFAULT_MAX_OUTPUT_CHARS,
   DEFAULT_PROTECTED_TOOLS,
   PRUNE_MINIMUM_TOKENS,
+  PRUNE_PROTECT_TOKENS,
   pruneToolOutputs,
 } from "./tool-trimming.js";
 import type {
@@ -518,7 +520,7 @@ export class AutoContextManager {
    * @param messages - Current message history
    * @returns Result with state, actions taken, and potentially modified messages
    */
-  async manage(messages: ContextMessage[]): Promise<AutoManageResult> {
+  async manage(messages: ContextMessage[], forceCompact = false): Promise<AutoManageResult> {
     const actions: string[] = [];
     let currentMessages = [...messages];
     let tokenCount = this.countTokens(currentMessages);
@@ -528,7 +530,7 @@ export class AutoContextManager {
     let state = this.calculateState(tokenCount);
 
     // Handle based on state
-    if (state === "healthy") {
+    if (state === "healthy" && !forceCompact) {
       // No action needed
       return {
         state,
@@ -563,7 +565,7 @@ export class AutoContextManager {
     }
 
     // Critical state: checkpoint and summarize before sliding the window
-    if (state === "critical" || state === "overflow") {
+    if (forceCompact || state === "critical" || state === "overflow") {
       // Create checkpoint before destructive operations
       const ckpt = this.checkpointManager.create(currentMessages, {
         reason: "pre-compression",
@@ -572,7 +574,7 @@ export class AutoContextManager {
       checkpoint = ckpt.id;
       actions.push(`checkpoint:${ckpt.id}`);
 
-      if (this.compressor && this.config.useAutoCondense) {
+      if (this.compressor && (this.config.useAutoCondense || forceCompact)) {
         const result = await this.executeCompress(currentMessages);
         currentMessages = result.messages;
         actions.push(...result.actions);
@@ -698,11 +700,22 @@ export class AutoContextManager {
   }> {
     const tokensBefore = this.countTokens(messages);
 
-    const pruneResult = pruneToolOutputs(messages, {
+    // Keep the newest tool receipts available to the next model turn.
+    let boundary = messages.length;
+    let protectedTokens = 0;
+    while (
+      boundary > 0 &&
+      protectedTokens < Math.min(PRUNE_PROTECT_TOKENS, this.budget.historyBudget / 2)
+    ) {
+      const message = messages[--boundary];
+      if (message) protectedTokens += this.messageTokenizer(message);
+    }
+    const pruneResult = pruneToolOutputs(messages.slice(0, boundary), {
       maxOutputChars: this.config.maxToolOutputChars,
       protectedTools: this.config.protectedTools,
     });
 
+    pruneResult.messages.push(...messages.slice(boundary));
     const tokensAfter = this.countTokens(pruneResult.messages);
     const tokensSaved = tokensBefore - tokensAfter;
 
@@ -821,6 +834,14 @@ export class AutoContextManager {
       rangeStart = i + 1;
     }
 
+    // Shrink a candidate range before requesting a paid summary. The compressor
+    // may otherwise expand it into a retained tool call or receipt.
+    for (const pair of analyzeToolPairs(messages).pairs) {
+      if (pair.useMessageIndex < startIndex && pair.resultMessageIndex >= startIndex)
+        startIndex = pair.resultMessageIndex + 1;
+      if (pair.useMessageIndex < endIndex && pair.resultMessageIndex >= endIndex)
+        endIndex = pair.useMessageIndex;
+    }
     // Need at least 4 messages to compress
     if (endIndex - startIndex < 4) {
       return { messages, actions: [], tokensSaved: 0 };

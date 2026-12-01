@@ -31,7 +31,7 @@ The server UID is a short identifier (e.g., `fs01`, `gh01`) assigned to each con
 ### Prefer Built-in Tools When
 
 1. **Standard file operations** - Use built-in `read_file`, `write_file` for local filesystem
-2. **Shell commands** - Use built-in `execute_command` for terminal operations
+2. **Shell commands** - Use built-in `shell` for terminal operations
 3. **Core functionality** - Built-in tools are optimized and don't require external server
 
 ## Tool Discovery

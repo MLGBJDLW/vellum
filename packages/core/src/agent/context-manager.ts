@@ -118,7 +118,7 @@ export class AgentContextManager {
       currentMessageCount: messages.length,
     });
 
-    const { history, ...result } = await this.contextIntegration.beforeApiCall(messages);
+    const { history, ...result } = await this.contextIntegration.beforeApiCall(messages, true);
 
     if (result.modified) {
       // Update internal messages with compacted version

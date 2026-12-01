@@ -178,6 +178,7 @@ export class PromptLoader {
    */
   setWorkspacePath(path: string): void {
     this.discovery.setWorkspacePath(path);
+    this.invalidateAll();
   }
 
   /**
@@ -201,7 +202,7 @@ export class PromptLoader {
     }
 
     // L2: Discover and load from file
-    const location = await this.discovery.discoverByName(name);
+    const location = await this.discovery.discoverByName(name, category);
 
     if (location) {
       try {

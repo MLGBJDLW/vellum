@@ -279,10 +279,7 @@ function tokenizeQuery(query: string): string[] {
   tokens.push(...quotedPhrases);
 
   // Split remaining text
-  const words = withoutQuotes
-    .toLowerCase()
-    .split(/[\s\-_./\\,;:!?()[\]{}]+/)
-    .filter((w) => w.length > 0);
+  const words = withoutQuotes.split(/[\s\-_./\\,;:!?()[\]{}]+/).filter((w) => w.length > 0);
 
   for (const word of words) {
     // Skip stop words
