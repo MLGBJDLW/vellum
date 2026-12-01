@@ -17,7 +17,7 @@ import type React from "react";
 import { useMemo } from "react";
 import { type ContentBounds, LayoutPositionProvider } from "../context/LayoutPositionContext.js";
 import { useTerminalDimensions } from "../hooks/useTerminalSize.js";
-import { getAlternateBufferEnabled } from "../i18n/settings-integration.js";
+import { useViewportHeight } from "../hooks/useViewportHeight.js";
 import { useTheme } from "../theme/index.js";
 import { tuiConfig } from "./theme/tokens.js";
 
@@ -401,7 +401,9 @@ export function Layout({
   deletions,
 }: LayoutProps): React.JSX.Element {
   const { theme } = useTheme();
-  const { width: columns, height: rows } = useTerminalDimensions();
+  const { width: columns, height: rows } = useTerminalDimensions({ debounceMs: 0 });
+  const viewportHeight = useViewportHeight(rows);
+  const layoutRows = viewportHeight ?? rows;
 
   // Determine if we should be in compact mode
   const isCompact = useMemo(() => {
@@ -449,24 +451,17 @@ export function Layout({
       top: headerRows,
       left: contentLeft,
       width: Math.max(1, contentWidth - 2), // subtract paddingX on both sides
-      height: Math.max(1, rows - headerRows - footerRows),
+      height: Math.max(1, layoutRows - headerRows - footerRows),
     }),
-    [headerRows, footerRows, contentWidth, rows]
+    [headerRows, footerRows, contentWidth, layoutRows]
   );
-
-  // Constrain height for interactive TUI rendering to prevent scrollback duplication.
-  // Allow static output mode to grow naturally (e.g. debug snapshots/logs).
-  const isAlternateBuffer = getAlternateBufferEnabled();
-  const isStaticOutputMode = process.env.VELLUM_STATIC_OUTPUT === "1";
-  const shouldConstrainHeight =
-    !isStaticOutputMode && (isAlternateBuffer || (process.stdout.isTTY ?? false));
 
   return (
     <Box
       flexDirection="column"
       width="100%"
-      height={shouldConstrainHeight ? rows : undefined}
-      minHeight={shouldConstrainHeight ? undefined : rows}
+      height={viewportHeight}
+      minHeight={viewportHeight === undefined ? rows : undefined}
     >
       {/* Header Region */}
       {header && (

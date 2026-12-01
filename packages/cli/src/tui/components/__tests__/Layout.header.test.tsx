@@ -1,7 +1,8 @@
-import { Box, Text } from "ink";
+import { PassThrough } from "node:stream";
+import { Box, render as renderInk, Text } from "ink";
 import { cleanup, render } from "ink-testing-library";
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "../../context/MessagesContext.js";
 import { ThemeProvider } from "../../theme/index.js";
 import { BacktrackControls } from "../backtrack/BacktrackControls.js";
@@ -11,21 +12,29 @@ import { Layout } from "../Layout.js";
 import { MessageList } from "../Messages/MessageList.js";
 import { TipBanner } from "../TipBanner.js";
 
-const terminal = vi.hoisted(() => ({ alternate: false }));
+const terminal = vi.hoisted(() => {
+  // Ink chooses its non-interactive CI renderer once, at import time.
+  vi.stubEnv("CI", "false");
+  vi.stubEnv("CONTINUOUS_INTEGRATION", "false");
+  return { alternate: false, width: 80, height: 24 };
+});
 let originalTTY: PropertyDescriptor | undefined;
 
 vi.mock("../../hooks/useTerminalSize.js", () => ({
-  useTerminalDimensions: () => ({ width: 80, height: 24, isNarrow: true, maxContentWidth: 78 }),
-}));
-vi.mock("../../i18n/settings-integration.js", async (original) => ({
-  ...(await original<typeof import("../../i18n/settings-integration.js")>()),
-  getAlternateBufferEnabled: () => terminal.alternate,
+  useTerminalDimensions: () => ({
+    width: terminal.width,
+    height: terminal.height,
+    isNarrow: terminal.width <= 80,
+    maxContentWidth: terminal.width - 2,
+  }),
 }));
 
 beforeEach(() => {
+  Object.assign(terminal, { alternate: false, width: 80, height: 24 });
   originalTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
   Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: true });
 });
+afterAll(() => vi.unstubAllEnvs());
 afterEach(() => {
   act(() => cleanup());
   if (originalTTY) Object.defineProperty(process.stdout, "isTTY", originalTTY);
@@ -148,6 +157,66 @@ describe("fixed header with a growing autocomplete composer", () => {
       expect(after.join("\n")).toContain("Footer status");
       expect(after.join("\n")).toContain("vibe");
       expect(after.length).toBeLessThanOrEqual(24);
+    }
+  );
+});
+
+describe("interactive layout repainting", () => {
+  it.each([
+    { width: 60, height: 16, alternate: false },
+    { width: 120, height: 40, alternate: false },
+    { width: 80, height: 24, alternate: true },
+  ])(
+    "updates text without clearing the $width×$height terminal (alternate: $alternate)",
+    async (size) => {
+      Object.assign(terminal, size);
+      const stdout = Object.assign(new PassThrough(), {
+        isTTY: true,
+        columns: size.width,
+        rows: size.height,
+      });
+      let output = "";
+      let frame = "";
+      stdout.on("data", (chunk: Buffer) => {
+        output += chunk.toString();
+      });
+      const view = (text: string) => (
+        <ThemeProvider>
+          <Layout header={<Text>Header</Text>} footer={<Text>Footer</Text>}>
+            <Text>{text}</Text>
+          </Layout>
+        </ThemeProvider>
+      );
+      let screen!: ReturnType<typeof renderInk>;
+      await act(async () => {
+        screen = renderInk(view("Initial"), {
+          stdout: stdout as unknown as NodeJS.WriteStream,
+          alternateBuffer: size.alternate,
+          incrementalRendering: true,
+          patchConsole: false,
+          exitOnCtrlC: false,
+          onRender: (metrics) => {
+            frame = metrics.output;
+          },
+        });
+      });
+      try {
+        await vi.waitFor(() => expect(output).toContain("Footer"));
+        for (const update of ["Typing", "Streaming"]) {
+          output = "";
+          act(() => screen.rerender(view(update)));
+          await vi.waitFor(() => expect(output).toContain(update));
+          expect(output.includes("\x1b[2J")).toBe(false);
+          expect(output.includes("\x1b[3J")).toBe(false);
+        }
+        expect(frame.split("\n")).toHaveLength(size.height - (size.alternate ? 0 : 1));
+        output = "";
+        screen.recalculateLayout();
+        expect(output).toBe("");
+      } finally {
+        act(() => screen.unmount());
+        screen.cleanup();
+      }
     }
   );
 });

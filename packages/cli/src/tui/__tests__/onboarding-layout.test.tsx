@@ -11,7 +11,7 @@ vi.mock("../hooks/useTerminalSize.js", () => ({
   useTerminalDimensions: () => ({ width: 80, height: 24, isNarrow: true, maxContentWidth: 80 }),
 }));
 
-function renderStep(step: OnboardingStep) {
+function renderStep(step: OnboardingStep, maxHeight?: number) {
   const wizard = new WizardCore();
   const state = { ...wizard.getState(), currentStep: step };
   vi.spyOn(wizard, "loadState").mockResolvedValue(Ok(state));
@@ -19,13 +19,27 @@ function renderStep(step: OnboardingStep) {
   return render(
     <Box width={80}>
       <ThemeProvider>
-        <OnboardingWizard wizard={wizard} initialStep={step} />
+        <OnboardingWizard wizard={wizard} initialStep={step} maxHeight={maxHeight} />
       </ThemeProvider>
     </Box>
   );
 }
 
-describe("first-run layout in an 80 by 24 terminal", () => {
+describe("first-run terminal layout", () => {
+  it.each(["welcome", "provider-select", "complete"] as const)(
+    "keeps %s and its controls in a 15-row viewport",
+    async (step) => {
+      const { lastFrame, unmount } = renderStep(step, 15);
+      try {
+        await vi.waitFor(() => expect(lastFrame()).toContain("Enter: Continue"));
+        expect(lastFrame()).toContain("Esc: Cancel");
+        expect(lastFrame()?.split("\n").length).toBeLessThanOrEqual(15);
+      } finally {
+        act(() => unmount());
+      }
+    }
+  );
+
   it("submits a masked credential pasted immediately before Enter exactly once", async () => {
     const wizard = new WizardCore();
     const state = {

@@ -62,6 +62,7 @@ import type { SidebarContent } from "./tui/hooks/useSidebarPanelData.js";
 import type { useSnapshots } from "./tui/hooks/useSnapshots.js";
 import { useTerminalDimensions } from "./tui/hooks/useTerminalSize.js";
 import type { useToolApprovalController } from "./tui/hooks/useToolApprovalController.js";
+import { useViewportHeight } from "./tui/hooks/useViewportHeight.js";
 import type { VimMode } from "./tui/hooks/useVim.js";
 import { translate } from "./tui/i18n/index.js";
 import type { useTheme } from "./tui/theme/index.js";
@@ -1042,7 +1043,9 @@ export function AppContentView({
   // LSP Confirm Dialog State (exposed from LspContext)
   const { currentConfirmRequest, respondToConfirmation } = useLsp();
   const { state: applicationState, dispatch: dispatchApplication } = useApplicationState();
-  const terminalSize = useTerminalDimensions();
+  const terminalSize = useTerminalDimensions({ debounceMs: 0 });
+  const viewportHeight = useViewportHeight(terminalSize.height);
+  const layoutRows = viewportHeight ?? terminalSize.height;
   const hasBlockingDialog = Boolean(
     showOnboarding ||
       showModeSelector ||
@@ -1081,7 +1084,7 @@ export function AppContentView({
     onSelectPanel: onSelectSidebar,
     onClose: closeSidebar,
     panelWidth: Math.max(12, sidebarWidth - 3),
-    panelHeight: Math.max(6, terminalSize.height - 15),
+    panelHeight: Math.max(6, layoutRows - 15),
     sidebarContent,
     todoItems,
     refreshTodos,
@@ -1201,8 +1204,7 @@ export function AppContentView({
   const commandInputFocused = !sidebarFocused && !hasBlockingOverlay;
 
   const compactSelect =
-    interactivePrompt?.inputType === "select" &&
-    (terminalSize.isNarrow || terminalSize.height < 22);
+    interactivePrompt?.inputType === "select" && (terminalSize.isNarrow || layoutRows < 22);
   const headerContent = compactSelect ? null : (
     <MouseInteractionScope enabled={!hasModalOverlay}>
       <AppHeader
@@ -1346,7 +1348,7 @@ export function AppContentView({
                   options={
                     (compactSelect && interactivePrompt.compactOptions) || interactivePrompt.options
                   }
-                  maxVisible={compactSelect ? Math.max(1, terminalSize.height - 10) : undefined}
+                  maxVisible={compactSelect ? Math.max(1, layoutRows - 10) : undefined}
                   onSelect={(option, index) => {
                     void handlePromptSelectOption(interactivePrompt.options?.[index] ?? option);
                   }}
@@ -1471,6 +1473,7 @@ export function AppContentView({
     <>
       {showOnboarding && (
         <OnboardingWizard
+          maxHeight={viewportHeight}
           onComplete={handleOnboardingComplete}
           onCancel={cancelOnboarding}
           credentialManager={credentialManager ?? undefined}
@@ -1478,12 +1481,7 @@ export function AppContentView({
       )}
 
       {!showOnboarding && showBannerView && (
-        <Box
-          flexDirection="column"
-          alignItems="center"
-          justifyContent="center"
-          height={process.stdout.rows ?? 24}
-        >
+        <Box flexDirection="column" alignItems="center" justifyContent="center" height={layoutRows}>
           <Banner
             animated
             autoHide

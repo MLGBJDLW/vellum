@@ -3,15 +3,24 @@ import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BracketedPasteProvider } from "../../../context/BracketedPasteContext.js";
 import { MouseProvider } from "../../../context/MouseContext.js";
+import { useInput } from "../../../hooks/useTerminalInput.js";
 import { ThemeProvider } from "../../../theme/index.js";
 import { EnhancedCommandInput } from "../EnhancedCommandInput.js";
 import type { SlashCommand } from "../slash-command-utils.js";
 
 afterEach(() => act(() => cleanup()));
 
+function EscapeListener({ onEscape }: { onEscape: () => void }) {
+  useInput((_input, key) => {
+    if (key.escape) onEscape();
+  });
+  return null;
+}
+
 function renderInput(
   onCommand: (command: SlashCommand) => void,
-  onShell?: (command: string) => void
+  onShell?: (command: string) => void,
+  onEscape?: () => void
 ) {
   const onMessage = vi.fn();
   let screen!: ReturnType<typeof render>;
@@ -20,6 +29,7 @@ function renderInput(
       <ThemeProvider>
         <BracketedPasteProvider>
           <MouseProvider enabled={false}>
+            {onEscape && <EscapeListener onEscape={onEscape} />}
             <EnhancedCommandInput
               commands={[{ name: "session" }, { name: "help", aliases: ["h"] }]}
               getSubcommands={(command) =>
@@ -47,6 +57,23 @@ async function write(stdin: { write: (data: string) => void }, data: string) {
 }
 
 describe("EnhancedCommandInput terminal submission", () => {
+  it.each([
+    ["separate reads", ["\x1b", "/help\r"]],
+    ["one read", ["\x1b/help\r"]],
+    ["command name in the next read", ["\x1b/", "help\r"]],
+  ] as const)("submits a slash command typed immediately after Escape (%s)", async (_, chunks) => {
+    const onCommand = vi.fn();
+    const onEscape = vi.fn();
+    const screen = renderInput(onCommand, undefined, onEscape);
+    await act(async () => {
+      for (const chunk of chunks) screen.stdin.write(chunk);
+    });
+    expect(onEscape).toHaveBeenCalledOnce();
+    expect(onEscape).toHaveBeenCalledBefore(onCommand);
+    expect(onCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ raw: "/help" }));
+    expect(screen.onMessage).not.toHaveBeenCalled();
+  });
+
   it("submits a bracketed image paste without adding base64 to the visible draft", async () => {
     const screen = renderInput(vi.fn());
     const png =
