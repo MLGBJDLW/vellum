@@ -138,7 +138,7 @@ const handleFileMention: MentionHandler = async (mention, context, options) => {
 
     // Read file content
     const content = document
-      ? await extractDocument(filePath, format, new AbortController().signal)
+      ? await extractDocument(filePath, format, context.signal ?? new AbortController().signal)
       : decodeText(await fs.readFile(filePath));
 
     // Truncate if needed
@@ -278,7 +278,7 @@ const handleFolderMention: MentionHandler = async (mention, context, options) =>
 /**
  * Handle @url: mentions - fetch URL content.
  */
-const handleUrlMention: MentionHandler = async (mention, _context, options) => {
+const handleUrlMention: MentionHandler = async (mention, context, options) => {
   let url = mention.value;
 
   // Add https:// if no protocol specified
@@ -296,6 +296,9 @@ const handleUrlMention: MentionHandler = async (mention, _context, options) => {
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), options.urlTimeout);
+    const abort = () => controller.abort();
+    if (context.signal?.aborted) controller.abort();
+    else context.signal?.addEventListener("abort", abort, { once: true });
 
     try {
       let current = url;
@@ -345,6 +348,7 @@ const handleUrlMention: MentionHandler = async (mention, _context, options) => {
       return successExpansion(mention, formattedContent, metadata);
     } finally {
       clearTimeout(timeoutId);
+      context.signal?.removeEventListener("abort", abort);
     }
   } catch (error) {
     const err = error as Error;
@@ -744,6 +748,17 @@ const handleCodebaseMention: MentionHandler = async (mention, context, options) 
  * Registry mapping mention types to their handlers.
  */
 const mentionHandlers: MentionHandlerRegistry = {
+  mcp: async (mention, context, options) => {
+    const split = mention.value.indexOf("/");
+    if (!context.readMcpResource || split < 1)
+      return failedExpansion(mention, "Use @mcp:server/resource with a connected server");
+    const value = await context.readMcpResource(
+      mention.value.slice(0, split),
+      mention.value.slice(split + 1)
+    );
+    const { content, truncated, originalSize } = truncateContent(value, options.maxContentLength);
+    return successExpansion(mention, content, { truncated, originalSize });
+  },
   file: handleFileMention,
   folder: handleFolderMention,
   url: handleUrlMention,
@@ -837,6 +852,7 @@ export async function expandAllMentions(
   // Expand all mentions in parallel
   const expansions: MentionExpansion[] = [];
   for (let i = 0; i < mentions.length; i += 3) {
+    context.signal?.throwIfAborted();
     expansions.push(
       ...(await Promise.all(
         mentions.slice(i, i + 3).map((mention) => expandMention(mention, context, options))

@@ -2,6 +2,9 @@
 // T033: OAuth Unit Tests
 // ============================================
 
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OAuthCallbackServer } from "../cli/OAuthCallbackServer.js";
 import { DEFAULT_OAUTH_PORT, OAUTH_TIMEOUT_MS } from "../constants.js";
@@ -63,6 +66,88 @@ function createMockRefreshTimer(): OAuthRefreshTimer & {
     }),
   };
 }
+
+it("exchanges an SDK PKCE challenge over loopback and restores the registered client and tokens", async () => {
+  const store = createMockCredentialManager();
+  const reserve = createServer();
+  await new Promise<void>((resolve) => reserve.listen(0, "127.0.0.1", resolve));
+  const port = (reserve.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => reserve.close(() => resolve()));
+  const manager = new McpOAuthManager(store, { oauthCallbackPort: port });
+  let issuer = "";
+  let verifier = "";
+  const endpoint = createServer(async (req, res) => {
+    const path = req.url;
+    res.setHeader("Content-Type", "application/json");
+    if (path?.startsWith("/.well-known/oauth-protected-resource")) {
+      res.end(JSON.stringify({ resource: issuer + "/mcp", authorization_servers: [issuer] }));
+    } else if (path?.startsWith("/.well-known/oauth-authorization-server")) {
+      res.end(
+        JSON.stringify({
+          issuer,
+          authorization_endpoint: issuer + "/authorize",
+          token_endpoint: issuer + "/token",
+          registration_endpoint: issuer + "/register",
+          response_types_supported: ["code"],
+          code_challenge_methods_supported: ["S256"],
+        })
+      );
+    } else if (path === "/register") {
+      res.end(
+        JSON.stringify({
+          client_id: "local-client",
+          redirect_uris: [`http://127.0.0.1:${port}/oauth/callback`],
+        })
+      );
+    } else if (path === "/token") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      verifier = new URLSearchParams(body).get("code_verifier") ?? "";
+      res.end(
+        JSON.stringify({
+          access_token: "local-access",
+          token_type: "Bearer",
+          refresh_token: "local-refresh",
+          expires_in: 600,
+        })
+      );
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise<void>((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
+  issuer = `http://127.0.0.1:${(endpoint.address() as AddressInfo).port}`;
+  const url = issuer + "/mcp";
+  try {
+    const provider = await manager.getOrCreateProvider("fixture", url);
+    expect(await auth(provider, { serverUrl: url })).toBe("REDIRECT");
+    await manager.authorize(
+      "fixture",
+      url,
+      async (authUrl) => {
+        const redirect = new URL(authUrl);
+        expect(redirect.searchParams.get("code_challenge_method")).toBe("S256");
+        const callback = new URL(String(redirect.searchParams.get("redirect_uri")));
+        callback.searchParams.set("state", String(redirect.searchParams.get("state")));
+        callback.searchParams.set("code", "local-code");
+        expect((await fetch(callback)).ok).toBe(true);
+      },
+      () => true
+    );
+    expect(verifier.length).toBeGreaterThan(40);
+    const restored = new VellumOAuthClientProvider("fixture", url, {}, store);
+    expect(await restored.tokens()).toMatchObject({
+      access_token: "local-access",
+      refresh_token: "local-refresh",
+      issuer,
+    });
+    expect(await restored.clientInformation()).toMatchObject({ client_id: "local-client", issuer });
+  } finally {
+    manager.dispose();
+    endpoint.closeAllConnections();
+    await new Promise<void>((resolve) => endpoint.close(() => resolve()));
+  }
+});
 
 // ============================================
 // VellumOAuthClientProvider Tests
@@ -321,7 +406,7 @@ describe("VellumOAuthClientProvider", () => {
 
       const clientInfo = await provider.clientInformation();
 
-      expect(clientInfo).toEqual({
+      expect(clientInfo).toMatchObject({
         client_id: "client-123",
         client_secret: "secret-456",
       });

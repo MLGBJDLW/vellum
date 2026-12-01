@@ -96,8 +96,20 @@ describe("MCP capability discovery over SDK transports", () => {
   it("discovers resources from servers that do not advertise tools", async () => {
     const { connection, discovery, registry } = await fixture(false);
     await discovery.discoverServerCapabilities(connection);
-    expect(connection.server.tools).toEqual([]);
-    expect(registry.listMcpTools()).toEqual([]);
+    expect(connection.server.tools?.map((tool) => tool.name)).toEqual([
+      "vellum_resources",
+      "vellum_prompts",
+    ]);
+    const resources = await registry.get("mcp:cpaged/vellum_resources")?.execute({}, context);
+    expect(resources).toMatchObject({
+      success: true,
+      output: { resources: connection.server.resources },
+    });
+    const prompts = await registry.get("mcp:cpaged/vellum_prompts")?.execute({}, context);
+    expect(prompts).toMatchObject({
+      success: true,
+      output: [{ name: "first-prompt" }, { name: "second-prompt" }],
+    });
     expect(connection.server.resources).toHaveLength(2);
     expect(connection.server.resourceTemplates).toHaveLength(2);
   });
@@ -105,7 +117,12 @@ describe("MCP capability discovery over SDK transports", () => {
   it("discovers all tool, resource, template and prompt pages", async () => {
     const { connection, registry, discovery } = await fixture();
     await discovery.discoverServerCapabilities(connection);
-    expect(connection.server.tools?.map((tool) => tool.name)).toEqual(["first", "second"]);
+    expect(connection.server.tools?.map((tool) => tool.name)).toEqual([
+      "first",
+      "second",
+      "vellum_resources",
+      "vellum_prompts",
+    ]);
     expect(registry.get("mcp:cpaged/second")).toBeDefined();
     expect(connection.server.resources).toHaveLength(2);
     expect(connection.server.resourceTemplates).toHaveLength(2);
@@ -120,7 +137,11 @@ describe("MCP capability discovery over SDK transports", () => {
     const { connection, discovery } = await fixture();
     connection.server.toolFilter = { excludeTools: ["first"] };
     const tools = await discovery.fetchToolsList("paged");
-    expect(tools.map((tool) => [tool.name, tool.autoApprove])).toEqual([["second", true]]);
+    expect(tools.map((tool) => [tool.name, tool.autoApprove])).toEqual([
+      ["second", true],
+      ["vellum_resources", undefined],
+      ["vellum_prompts", undefined],
+    ]);
     expect(connection.server.tools).toEqual(tools);
   });
 

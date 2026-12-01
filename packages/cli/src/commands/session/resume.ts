@@ -67,7 +67,10 @@ function formatSessionDate(date: Date): string {
  */
 export function formatSessionChoice(session: SessionMetadata, index: number): string {
   const date = formatSessionDate(session.lastActive);
-  return sessionText(`${index}. ${session.title} (${date}) - ${session.messageCount} messages`, `${index}. ${session.title} (${date}) - ${session.messageCount}条消息`);
+  return sessionText(
+    `${index}. ${session.title} (${date}) - ${session.messageCount} messages`,
+    `${index}. ${session.title} (${date}) - ${session.messageCount}条消息`
+  );
 }
 
 /**
@@ -268,7 +271,10 @@ export async function findSessionById(
       const matchList = matches.slice(0, 5).map((m) => `  ${m.id.slice(0, 8)} - ${m.title}`);
       return {
         ok: false,
-        error: sessionText(`Multiple matching sessions "${id}":\n${matchList.join("\n")}\nUse a longer session ID`, `多个会话匹配 "${id}":\n${matchList.join("\n")}\n请使用更长的ID以区分`),
+        error: sessionText(
+          `Multiple matching sessions "${id}":\n${matchList.join("\n")}\nUse a longer session ID`,
+          `多个会话匹配 "${id}":\n${matchList.join("\n")}\n请使用更长的ID以区分`
+        ),
       };
     }
 
@@ -281,7 +287,13 @@ export async function findSessionById(
       const session = await storage.load(firstMatch.id);
       return { ok: true, session };
     } catch {
-      return { ok: false, error: sessionText("The session is damaged and could not be restored", "会话已损坏，无法恢复") };
+      return {
+        ok: false,
+        error: sessionText(
+          "The session is damaged and could not be restored",
+          "会话已损坏，无法恢复"
+        ),
+      };
     }
   }
 
@@ -321,7 +333,13 @@ export async function getMostRecentSession(
     const session = await storage.load(firstRecent.id);
     return { ok: true, session };
   } catch {
-    return { ok: false, error: sessionText("The session is damaged and could not be restored", "会话已损坏，无法恢复") };
+    return {
+      ok: false,
+      error: sessionText(
+        "The session is damaged and could not be restored",
+        "会话已损坏，无法恢复"
+      ),
+    };
   }
 }
 
@@ -413,10 +431,11 @@ export function createResumeCommand(
 
       // Cannot use both session ID and --last
       if (sessionId && useLast) {
-        return error("INVALID_ARGUMENT", sessionText("Choose either a session ID or --last", "不能同时指定会话ID和 --last 标志"), [
-          "/resume <session-id>",
-          "/resume --last",
-        ]);
+        return error(
+          "INVALID_ARGUMENT",
+          sessionText("Choose either a session ID or --last", "不能同时指定会话ID和 --last 标志"),
+          ["/resume <session-id>", "/resume --last"]
+        );
       }
 
       const lookupOptions: SessionLookupOptions = {
@@ -433,7 +452,9 @@ export function createResumeCommand(
 
       // Use pending result for async operation
       return pending({
-        message: useLast ? sessionText("Finding the latest session...", "正在查找最近的会话...") : sessionText(`Finding session: ${sessionId}...`, `正在查找会话: ${sessionId}...`),
+        message: useLast
+          ? sessionText("Finding the latest session...", "正在查找最近的会话...")
+          : sessionText(`Finding session: ${sessionId}...`, `正在查找会话: ${sessionId}...`),
         showProgress: true,
         promise: (async (): Promise<CommandResult> => {
           let result: SessionLookupResult;
@@ -448,7 +469,10 @@ export function createResumeCommand(
           }
 
           if (!result.ok || !result.session) {
-            return error("RESOURCE_NOT_FOUND", result.error ?? sessionText("Session not found", "未找到会话"));
+            return error(
+              "RESOURCE_NOT_FOUND",
+              result.error ?? sessionText("Session not found", "未找到会话")
+            );
           }
 
           const session = result.session;
@@ -462,8 +486,14 @@ export function createResumeCommand(
 
           // Display appropriate message
           const message = useLast
-            ? sessionText(`Resuming latest session: ${session.metadata.title}`, `正在恢复最近的会话: ${session.metadata.title}`)
-            : sessionText(`Resuming session: ${session.metadata.title}`, `正在恢复会话: ${session.metadata.title}`);
+            ? sessionText(
+                `Resuming latest session: ${session.metadata.title}`,
+                `正在恢复最近的会话: ${session.metadata.title}`
+              )
+            : sessionText(
+                `Resuming session: ${session.metadata.title}`,
+                `正在恢复会话: ${session.metadata.title}`
+              );
 
           return success(message, {
             session,

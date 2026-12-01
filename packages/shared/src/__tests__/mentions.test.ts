@@ -302,7 +302,7 @@ describe("validateMentionValue", () => {
 describe("getAllMentionSuggestions", () => {
   it("returns all suggestion types", () => {
     const suggestions = getAllMentionSuggestions();
-    expect(suggestions).toHaveLength(7);
+    expect(suggestions).toHaveLength(8);
   });
 
   it("includes required properties", () => {
@@ -317,7 +317,7 @@ describe("getAllMentionSuggestions", () => {
 
 describe("getMentionSuggestions", () => {
   it("returns all suggestions for empty partial", () => {
-    expect(getMentionSuggestions("")).toHaveLength(7);
+    expect(getMentionSuggestions("")).toHaveLength(8);
   });
 
   it("filters by prefix", () => {
@@ -438,7 +438,7 @@ describe("countMentionsByType", () => {
 
 describe("MENTION_TYPES", () => {
   it("contains all 7 types", () => {
-    expect(MENTION_TYPES).toHaveLength(7);
+    expect(MENTION_TYPES).toHaveLength(8);
   });
 
   it("includes expected types", () => {
@@ -454,7 +454,7 @@ describe("MENTION_TYPES", () => {
 
 describe("MENTION_TYPES_WITH_VALUE", () => {
   it("contains 4 types", () => {
-    expect(MENTION_TYPES_WITH_VALUE).toHaveLength(4);
+    expect(MENTION_TYPES_WITH_VALUE).toHaveLength(5);
   });
 });
 

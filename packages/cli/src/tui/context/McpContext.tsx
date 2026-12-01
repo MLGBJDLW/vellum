@@ -142,6 +142,9 @@ export function McpProvider({
               result && typeof result === "object" && "ok" in result
                 ? createOAuthCredentialAdapter(credentialManager as CoreCredentialManager)
                 : (credentialManager as OAuthCredentialManager);
+          } else {
+            const { createCredentialManager } = await import("../../commands/auth.js");
+            oauth = createOAuthCredentialAdapter(await createCredentialManager());
           }
           if (scope.current !== generation) return;
           const next = createCliMcpHub(

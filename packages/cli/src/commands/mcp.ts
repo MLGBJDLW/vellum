@@ -14,8 +14,15 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { McpHub, McpServer, McpSettings, McpStdioConfig } from "@vellum/mcp";
+import {
+  McpCommandLoader,
+  type McpHub,
+  type McpServer,
+  type McpSettings,
+  type McpStdioConfig,
+} from "@vellum/mcp";
 import { ICONS } from "../utils/icons.js";
+import type { CommandRegistry } from "./registry.js";
 import type { CommandContext, CommandResult, SlashCommand } from "./types.js";
 import { error, interactive, success } from "./types.js";
 
@@ -45,6 +52,58 @@ export function setMcpCommandsHub(hub: McpHub | null): void {
  */
 export function getMcpCommandsHub(): McpHub | null {
   return mcpHub;
+}
+
+/** Register prompts from this workspace and release only the commands it owns. */
+export function registerMcpPrompts(
+  hub: McpHub,
+  registry: CommandRegistry,
+  changed: () => void
+): () => void {
+  let active = true;
+  const installed = new Map<string, SlashCommand>();
+  function remove() {
+    for (const [name, command] of installed) {
+      if (registry.get(name) === command) registry.unregister(name);
+    }
+    installed.clear();
+  }
+  const loader = new McpCommandLoader({
+    mcpHub: hub,
+    onCommandsChanged(commands) {
+      if (!active) return;
+      remove();
+      for (const prompt of commands) {
+        if (registry.get(prompt.name)) continue;
+        const connection = hub.getConnection(prompt.serverName);
+        if (!connection) continue;
+        const command: SlashCommand = {
+          ...prompt,
+          category: "tools",
+          execute: async (ctx) => {
+            if (!active || connection !== hub.getConnection(prompt.serverName))
+              return error("RESOURCE_NOT_FOUND", "The MCP prompt is no longer connected");
+            const result = await prompt.execute({ parsedArgs: ctx.parsedArgs, signal: ctx.signal });
+            if (!active || connection !== hub.getConnection(prompt.serverName))
+              return error("RESOURCE_NOT_FOUND", "The MCP prompt disconnected");
+            return result.kind === "error"
+              ? error("INTERNAL_ERROR", result.message)
+              : success(result.message ?? "");
+          },
+        };
+        registry.register(command);
+        installed.set(command.name, command);
+      }
+      changed();
+    },
+  });
+  void loader.reload();
+  return () => {
+    active = false;
+    loader.dispose();
+    remove();
+    changed();
+  };
 }
 
 // =============================================================================
@@ -220,9 +279,9 @@ async function readMcpConfig(configPath: string): Promise<McpSettings> {
   try {
     const content = await fs.readFile(configPath, "utf-8");
     return JSON.parse(content) as McpSettings;
-  } catch {
-    // File doesn't exist or invalid JSON - return empty config
-    return { mcpServers: {} };
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return { mcpServers: {} };
+    throw new Error(`Unable to read MCP configuration at ${configPath}`);
   }
 }
 
@@ -271,7 +330,7 @@ async function handleAdd(_ctx: CommandContext): Promise<CommandResult> {
           }
 
           // Parse command into parts
-          const tokens = command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+|["']/gu) ?? [];
+          const tokens = command.match(/(?:[^\s"']|"[^"]*"|'[^']*')+|["']/gu) ?? [];
           if (tokens.some((token) => token === '"' || token === "'")) {
             return error("INVALID_ARGUMENT", "Close the quoted executable or argument.");
           }
@@ -539,6 +598,7 @@ function showHelp(): CommandResult {
     "Subcommands:",
     "  list    - List configured MCP servers",
     "  status  - Show connection status and tool count",
+    "  auth    - Authorize a remote MCP server in the browser",
     "  add     - Add a new MCP server (interactive)",
     "  remove  - Remove an MCP server",
     "  tools   - List available tools from MCP servers",
@@ -576,13 +636,13 @@ export const mcpCommand: SlashCommand = {
     {
       name: "subcommand",
       type: "string",
-      description: "Subcommand (list, status, add, remove, tools)",
+      description: "Subcommand (list, status, auth, add, remove, tools)",
       required: false,
     },
     {
       name: "server",
       type: "string",
-      description: "Server name (for status, remove, tools)",
+      description: "Server name (for status, auth, remove, tools)",
       required: false,
     },
   ],
@@ -595,6 +655,7 @@ export const mcpCommand: SlashCommand = {
     "/mcp remove X  - Remove server X",
   ],
   subcommands: [
+    { name: "auth", description: "Authorize a remote MCP server in the browser" },
     { name: "list", description: "List configured MCP servers" },
     { name: "status", description: "Show connection status and tool count" },
     { name: "add", description: "Add a new MCP server" },
@@ -610,6 +671,25 @@ export const mcpCommand: SlashCommand = {
         return handleList(ctx);
       case "status":
         return handleStatus(ctx);
+      case "auth": {
+        const name = ctx.parsedArgs.positional[1];
+        if (!mcpHub || typeof name !== "string")
+          return error("INVALID_ARGUMENT", "Usage: /mcp auth <server>");
+        try {
+          const { openUrl } = await import("../tui/services/open-external.js");
+          await mcpHub.authorizeServer(name, async (url) => {
+            const result = await openUrl(url);
+            if (!result.success)
+              throw new Error("Unable to open the authorization page in a browser");
+          });
+          return success(`Connected to ${name}.`);
+        } catch (cause) {
+          return error(
+            "INTERNAL_ERROR",
+            cause instanceof Error ? cause.message : "MCP authorization failed"
+          );
+        }
+      }
       case "add":
         return handleAdd(ctx);
       case "remove":

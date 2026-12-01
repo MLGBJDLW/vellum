@@ -99,6 +99,8 @@ export interface CoreCredentialInput {
  * });
  * ```
  */
+const encodedCredential = "vellum-mcp-oauth-v1:";
+
 export function createOAuthCredentialAdapter(
   coreManager: CoreCredentialManager
 ): OAuthCredentialManager {
@@ -122,13 +124,26 @@ export function createOAuthCredentialAdapter(
         return null;
       }
 
-      // Map to OAuthStoredCredential format
+      let value = credential.value;
+      let metadata = credential.metadata as OAuthStoredCredential["metadata"];
+      if (value.startsWith(encodedCredential)) {
+        try {
+          const stored = JSON.parse(value.slice(encodedCredential.length));
+          if (typeof stored?.value !== "string") return null;
+          value = stored.value;
+          metadata = stored.metadata;
+        } catch {
+          return null;
+        }
+      }
+      // Legacy entries contain the access token directly.
+
       return {
         provider: credential.provider,
         type: "oauth_token",
-        value: credential.value,
+        value,
         expiresAt: credential.expiresAt,
-        metadata: credential.metadata as OAuthStoredCredential["metadata"],
+        metadata,
       };
     },
 
@@ -139,24 +154,23 @@ export function createOAuthCredentialAdapter(
     async store(input: OAuthCredentialInput, key?: string): Promise<void> {
       const credentialKey = key ?? input.provider;
 
-      await coreManager.store({
+      const result = await coreManager.store({
         provider: credentialKey,
         type: input.type,
-        value: input.value,
+        // Registration secrets and refresh tokens belong in the store's secret field.
+        value: encodedCredential + JSON.stringify({ value: input.value, metadata: input.metadata }),
         expiresAt: input.expiresAt,
-        metadata: input.metadata,
       });
 
-      // We ignore the result - the interface expects void
-      // In production, you might want to log errors
+      if (!result.ok) throw new Error("Unable to store MCP OAuth credentials");
     },
 
     /**
      * Delete a credential by key.
      */
     async delete(key: string): Promise<void> {
-      await coreManager.delete(key);
-      // We ignore the result - the interface expects void
+      const result = await coreManager.delete(key);
+      if (!result.ok) throw new Error("Unable to delete MCP OAuth credentials");
     },
   };
 }

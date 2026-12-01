@@ -39,6 +39,8 @@ export interface WaitForCallbackOptions {
   timeout?: number;
   /** Expected state parameter for validation */
   expectedState?: string;
+  signal?: AbortSignal;
+  onListening?: () => Promise<void>;
 }
 
 /**
@@ -133,159 +135,81 @@ export class OAuthCallbackServer {
    */
   async waitForCallback(options: WaitForCallbackOptions = {}): Promise<OAuthCallbackResult> {
     const timeout = options.timeout ?? OAUTH_TIMEOUT_MS;
-
-    if (this.isRunning) {
-      throw new Error("Server is already running");
-    }
+    options.signal?.throwIfAborted();
+    if (this.server) throw new Error("Server is already running");
 
     return new Promise<OAuthCallbackResult>((resolve, reject) => {
-      let timeoutId: ReturnType<typeof setTimeout> | null = null;
-      let resolved = false;
-
-      // Set up timeout
-      timeoutId = setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          this.stop().catch(() => {});
-          reject(
+      const onAbort = () => finish(options.signal?.reason ?? new Error("Authorization cancelled"));
+      const finish = (error?: unknown, result?: OAuthCallbackResult) => {
+        if (this.server !== server) return;
+        clearTimeout(timer);
+        options.signal?.removeEventListener("abort", onAbort);
+        this.cancel = undefined;
+        this.isRunning = false;
+        this.server = null;
+        server.close();
+        if (result) resolve(result);
+        else reject(error);
+      };
+      const server = http.createServer((req, res) => {
+        let url: URL;
+        try {
+          url = new URL(req.url ?? "/", this.getCallbackUrl());
+        } catch {
+          res.writeHead(400).end();
+          return;
+        }
+        if (req.method !== "GET" || url.pathname !== this.callbackPath) {
+          res.writeHead(404).end();
+          return;
+        }
+        const state = url.searchParams.get("state");
+        if (options.expectedState && state !== options.expectedState) {
+          res
+            .writeHead(400, { "Content-Type": "text/html" })
+            .end(this.generateErrorPage("Invalid state parameter"));
+          return;
+        }
+        const code = url.searchParams.get("code");
+        if (!code || url.searchParams.has("error")) {
+          res
+            .writeHead(400, { "Content-Type": "text/html" })
+            .end(this.generateErrorPage("Authorization was not completed"));
+          finish(new Error("Authorization was not completed"));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "text/html" }).end(this.generateSuccessPage());
+        finish(undefined, {
+          code,
+          state: state ?? undefined,
+          params: Object.fromEntries(url.searchParams),
+        });
+      });
+      const timer = setTimeout(
+        () =>
+          finish(
             new OAuthTimeoutError(
               `OAuth callback timed out after ${timeout}ms`,
               "oauth-callback-server"
             )
-          );
-        }
-      }, timeout);
-
-      // Create HTTP server
-      this.server = http.createServer((req, res) => {
-        // Only handle GET requests to callback path
-        if (!req.url || req.method !== "GET") {
-          res.writeHead(404);
-          res.end("Not Found");
-          return;
-        }
-
-        // Parse URL and extract path
-        const url = new URL(req.url, `http://${this.host}:${this.port}`);
-
-        if (url.pathname !== this.callbackPath) {
-          res.writeHead(404);
-          res.end("Not Found");
-          return;
-        }
-
-        // Extract query parameters
-        const code = url.searchParams.get("code");
-        const state = url.searchParams.get("state");
-        const error = url.searchParams.get("error");
-        const errorDescription = url.searchParams.get("error_description");
-
-        // Handle OAuth error response
-        if (error) {
-          const errorMessage = errorDescription ? `${error}: ${errorDescription}` : error;
-
-          res.writeHead(400, { "Content-Type": "text/html" });
-          res.end(this.generateErrorPage(errorMessage));
-
-          if (!resolved) {
-            resolved = true;
-            if (timeoutId) clearTimeout(timeoutId);
-            this.stop().catch(() => {});
-            reject(new Error(`OAuth error: ${errorMessage}`));
-          }
-          return;
-        }
-
-        // Require authorization code
-        if (!code) {
-          res.writeHead(400, { "Content-Type": "text/html" });
-          res.end(this.generateErrorPage("No authorization code received"));
-
-          if (!resolved) {
-            resolved = true;
-            if (timeoutId) clearTimeout(timeoutId);
-            this.stop().catch(() => {});
-            reject(new Error("OAuth callback missing authorization code"));
-          }
-          return;
-        }
-
-        // Validate state if expected
-        if (options.expectedState && state !== options.expectedState) {
-          res.writeHead(400, { "Content-Type": "text/html" });
-          res.end(this.generateErrorPage("Invalid state parameter"));
-
-          if (!resolved) {
-            resolved = true;
-            if (timeoutId) clearTimeout(timeoutId);
-            this.stop().catch(() => {});
-            reject(new Error("OAuth state mismatch - possible CSRF attack"));
-          }
-          return;
-        }
-
-        // Build params object from all query parameters
-        const params: Record<string, string> = {};
-        url.searchParams.forEach((value, key) => {
-          params[key] = value;
-        });
-
-        // Success - send response page
-        res.writeHead(200, { "Content-Type": "text/html" });
-        res.end(this.generateSuccessPage());
-
-        // Resolve with result
-        if (!resolved) {
-          resolved = true;
-          if (timeoutId) clearTimeout(timeoutId);
-          this.stop().catch(() => {});
-          resolve({
-            code,
-            state: state ?? undefined,
-            params,
-          });
-        }
-      });
-
-      // Handle server errors
-      this.server.on("error", (error) => {
-        if (!resolved) {
-          resolved = true;
-          if (timeoutId) clearTimeout(timeoutId);
-          reject(error);
-        }
-      });
-
-      // Start listening
-      this.server.listen(this.port, this.host, () => {
+          ),
+        timeout
+      );
+      this.server = server;
+      this.cancel = () => finish(new Error("Authorization cancelled"));
+      server.once("error", finish);
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+      server.listen(this.port, this.host, () => {
         this.isRunning = true;
+        options.onListening?.().catch(finish);
       });
     });
   }
 
-  /**
-   * Stop the server if running.
-   */
+  private cancel?: () => void;
+
   async stop(): Promise<void> {
-    if (this.server) {
-      return new Promise<void>((resolve, reject) => {
-        this.server?.close((err) => {
-          this.server = null;
-          this.isRunning = false;
-          if (err) {
-            // Ignore "not running" errors
-            if ((err as NodeJS.ErrnoException).code === "ERR_SERVER_NOT_RUNNING") {
-              resolve();
-            } else {
-              reject(err);
-            }
-          } else {
-            resolve();
-          }
-        });
-      });
-    }
-    this.isRunning = false;
+    this.cancel?.();
   }
 
   /**
