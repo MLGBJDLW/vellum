@@ -1,5 +1,11 @@
 # @butlerw/vellum
 
+## 0.13.1
+
+### Patch Changes
+
+- [#107](https://github.com/MLGBJDLW/vellum/pull/107) [`86c389e`](https://github.com/MLGBJDLW/vellum/commit/86c389e30259c9deb1da28eca54953c85bd669f8) Thanks [@MLGBJDLW](https://github.com/MLGBJDLW)! - Prevent repeated full-screen clears while typing or streaming in the terminal. Restore access to slash commands when a stopped response is still finishing cleanup.
+
 ## 0.13.0
 
 ### Minor Changes
