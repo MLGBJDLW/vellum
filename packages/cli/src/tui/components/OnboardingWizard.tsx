@@ -9,19 +9,13 @@
 
 import {
   type CredentialManager,
-  createCompleteStep,
   createModeSelectStep,
   createProviderSelectStep,
-  createWelcomeStep,
-  formatCompletionMessage,
-  formatCredentialPrompt,
-  formatQuickStart,
-  formatWelcomeContent,
   getRecommendedSource,
   ONBOARDING_STEP_CONFIG,
   ONBOARDING_STEPS,
   type OnboardingStep,
-  type PROVIDER_INFO,
+  PROVIDER_INFO,
   OnboardingWizard as WizardCore,
 } from "@vellum/core";
 import { Box, type DOMElement, Text } from "ink";
@@ -80,6 +74,7 @@ interface WizardState {
  */
 function ProgressBar({ currentStep }: { currentStep: OnboardingStep }): React.ReactElement {
   const { theme } = useTheme();
+  const { t } = useTUITranslation();
   const steps =
     currentStep === "mode-select"
       ? ONBOARDING_STEPS
@@ -90,10 +85,10 @@ function ProgressBar({ currentStep }: { currentStep: OnboardingStep }): React.Re
   return (
     <Box marginBottom={1}>
       <Text color={theme.colors.muted}>
-        Step {currentIndex + 1} of {total}:{" "}
+        {t("onboarding.progress", { index: currentIndex + 1, total })}{" "}
       </Text>
       <Text bold color={theme.colors.primary}>
-        {ONBOARDING_STEP_CONFIG[currentStep].icon} {ONBOARDING_STEP_CONFIG[currentStep].title}
+        {ONBOARDING_STEP_CONFIG[currentStep].icon} {t(`onboarding.steps.${currentStep}`)}
       </Text>
       <Text color={theme.colors.muted}>
         {" "}
@@ -107,14 +102,8 @@ function ProgressBar({ currentStep }: { currentStep: OnboardingStep }): React.Re
  * Welcome step content
  */
 function WelcomeContent(): React.ReactElement {
-  const welcomeStep = createWelcomeStep();
-  const content = welcomeStep.getContent();
-
-  return (
-    <Box flexDirection="column">
-      <Text>{formatWelcomeContent(content)}</Text>
-    </Box>
-  );
+  const { t } = useTUITranslation();
+  return <Text>{t("onboarding.welcomeText")}</Text>;
 }
 
 /**
@@ -233,7 +222,7 @@ function ProviderSelectContent({
             if (selectedProvider) onSelect(selectedProvider.id);
           }}
         >
-          <Text color={theme.colors.muted}>Enter: Continue</Text>
+          <Text color={theme.colors.muted}>{t("onboarding.continue")}</Text>
         </Clickable>
       </Box>
     </Box>
@@ -259,9 +248,10 @@ function CredentialSetupContent({
   disabled: boolean;
 }): React.ReactElement {
   const { theme } = useTheme();
+  const { t } = useTUITranslation();
   return (
     <Box flexDirection="column">
-      <Text>{formatCredentialPrompt(provider)}</Text>
+      <Text>{t("onboarding.keyFor", { provider: PROVIDER_INFO[provider].name })}</Text>
       <Box marginTop={1}>
         <Text color={theme.colors.info}>API Key: </Text>
         <TextInput
@@ -278,9 +268,7 @@ function CredentialSetupContent({
         </Box>
       )}
       <Box marginTop={1}>
-        <Text color={theme.colors.muted}>
-          Press Enter to use a saved key, Backspace to go back, or type 'skip' to configure later
-        </Text>
+        <Text color={theme.colors.muted}>{t("onboarding.keyHint")}</Text>
       </Box>
     </Box>
   );
@@ -393,7 +381,7 @@ function ModeSelectContent({
             if (mode) onSelect(mode.id);
           }}
         >
-          <Text color={theme.colors.muted}>Enter: Continue</Text>
+          <Text color={theme.colors.muted}>{t("onboarding.continue")}</Text>
         </Clickable>
       </Box>
       <Box>
@@ -418,23 +406,20 @@ function CompleteContent({
   onContinue: () => void;
 }): React.ReactElement {
   const { theme } = useTheme();
-  const completeStep = createCompleteStep();
-  const summary = {
-    provider,
-    mode: mode as "orch" | "vibe" | "plan" | "spec",
-    credentialsConfigured,
-    warnings: [],
-  };
-
+  const { t } = useTUITranslation();
+  const credential = !PROVIDER_INFO[provider].requiresApiKey
+    ? t("onboarding.noApiKeyNeeded")
+    : t(credentialsConfigured ? "onboarding.configured" : "onboarding.deferred");
   return (
     <Box flexDirection="column">
-      <Text>{formatCompletionMessage(summary)}</Text>
+      <Text bold>{t("onboarding.completeTitle")}</Text>
       <Text>
-        {formatQuickStart(completeStep.getQuickStartTips(), completeStep.getNextSteps(summary))}
+        {t("onboarding.summary", { provider: PROVIDER_INFO[provider].name, mode, credential })}
       </Text>
+      <Text>{t("onboarding.nextStep")}</Text>
       <Box marginTop={1}>
         <Clickable id="onboarding-complete" width="auto" onClick={onContinue}>
-          <Text color={theme.colors.success}>Press Enter to start using Vellum!</Text>
+          <Text color={theme.colors.success}>{t("onboarding.start")}</Text>
         </Clickable>
       </Box>
     </Box>
@@ -457,6 +442,7 @@ export function OnboardingWizard({
 }: OnboardingWizardProps): React.ReactElement {
   const { theme } = useTheme();
 
+  const { t } = useTUITranslation();
   // Initialize wizard
   const [wizard] = useState(() => providedWizard || new WizardCore());
 
@@ -506,7 +492,7 @@ export function OnboardingWizard({
         if (result.success && result.next) {
           setState((s) => ({
             ...s,
-            step: "credential-setup",
+            step: PROVIDER_INFO[provider].requiresApiKey ? "credential-setup" : "complete",
             input: "",
             isLoading: false,
             selectedProvider: (result.data?.provider as OnboardingProvider) || provider,
@@ -653,10 +639,16 @@ export function OnboardingWizard({
 
   const handleBack = useCallback(() => {
     if (state.isLoading || state.input !== "" || state.step === "welcome") return;
-    const currentIndex = ONBOARDING_STEPS.indexOf(state.step);
-    const previousStep = ONBOARDING_STEPS[currentIndex - 1];
+    const steps = ONBOARDING_STEPS.filter(
+      (step) =>
+        step !== "mode-select" &&
+        (step !== "credential-setup" ||
+          !state.selectedProvider ||
+          PROVIDER_INFO[state.selectedProvider].requiresApiKey)
+    );
+    const previousStep = steps[steps.findIndex((step) => step === state.step) - 1];
     if (previousStep) setState((s) => ({ ...s, step: previousStep, error: null }));
-  }, [state.isLoading, state.input, state.step]);
+  }, [state.isLoading, state.input, state.step, state.selectedProvider]);
 
   // Handle keyboard input
   useInput(
@@ -745,7 +737,7 @@ export function OnboardingWizard({
       {/* Content */}
       <Box flexDirection="column" marginBottom={1}>
         {state.isLoading ? (
-          <Text color={theme.colors.info}>Processing...</Text>
+          <Text color={theme.colors.info}>{t("common.processing")}</Text>
         ) : (
           renderStepContent()
         )}
@@ -759,7 +751,7 @@ export function OnboardingWizard({
           enabled={!!onCancel}
           onClick={() => onCancel?.()}
         >
-          <Text color={theme.colors.muted}>Esc: Cancel</Text>
+          <Text color={theme.colors.muted}>{t("onboarding.cancel")}</Text>
         </Clickable>
         {state.step !== "provider-select" && state.step !== "mode-select" && (
           <Clickable
@@ -768,7 +760,7 @@ export function OnboardingWizard({
             enabled={!state.isLoading}
             onClick={() => handleSubmit()}
           >
-            <Text color={theme.colors.muted}>Enter: Continue</Text>
+            <Text color={theme.colors.muted}>{t("onboarding.continue")}</Text>
           </Clickable>
         )}
         <Clickable
@@ -777,7 +769,7 @@ export function OnboardingWizard({
           enabled={!state.isLoading && state.input === "" && state.step !== "welcome"}
           onClick={handleBack}
         >
-          <Text color={theme.colors.muted}>Backspace: Back</Text>
+          <Text color={theme.colors.muted}>{t("onboarding.back")}</Text>
         </Clickable>
       </Box>
     </Box>

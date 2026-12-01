@@ -94,6 +94,14 @@ export interface ImageContentPart {
   mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 }
 
+/** A user-supplied PDF document, carried as a data URL or HTTPS URL. */
+export interface DocumentContentPart {
+  type: "document";
+  source: string;
+  mimeType: "application/pdf";
+  filename?: string;
+}
+
 /**
  * Message content part - tool use request
  */
@@ -128,6 +136,7 @@ export interface ToolResultContentPart {
 export type ContentPart =
   | TextContentPart
   | ImageContentPart
+  | DocumentContentPart
   | ToolUseContentPart
   | ToolResultContentPart;
 
@@ -753,7 +762,11 @@ export interface LLMProvider {
    * @param model - Optional model ID (some providers have model-specific tokenizers)
    * @returns Promise resolving to the token count
    */
-  countTokens(input: string | CompletionMessage[], model?: string): Promise<number>;
+  countTokens(
+    input: string | CompletionMessage[],
+    model?: string,
+    tools?: ToolDefinition[]
+  ): Promise<number>;
 
   /**
    * List available models for this provider

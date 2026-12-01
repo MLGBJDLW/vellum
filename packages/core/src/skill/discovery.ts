@@ -12,6 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { TrustManager } from "../config/trust-manager.js";
 import type { Logger } from "../logger/logger.js";
 import { SKILL_MANIFEST_FILENAME } from "./parser.js";
 import { SKILL_SOURCE_PRIORITY, type SkillLocation, type SkillSource } from "./types.js";
@@ -213,7 +214,7 @@ export class SkillDiscovery {
   constructor(options: SkillDiscoveryOptions = {}) {
     this.workspacePath = options.workspacePath;
     this.logger = options.logger;
-    this.followSymlinks = options.followSymlinks ?? true;
+    this.followSymlinks = options.followSymlinks ?? false;
     this.customPaths = options.customPaths ?? {};
     this.validateNames = options.validateNames ?? true;
     this.sources = options.sources;
@@ -440,6 +441,12 @@ export class SkillDiscovery {
    * Get the base path for a skill source.
    */
   private getSourcePaths(source: SkillSource): string[] {
+    // Both sources are controlled by the repository, including mode-specific skills.
+    if (
+      (source === "workspace" || source === "global") &&
+      (!this.workspacePath || !TrustManager.getInstance().isTrusted(this.workspacePath))
+    )
+      return [];
     // Check for custom path override
     const customPath = this.customPaths[source];
     if (customPath) {

@@ -27,6 +27,7 @@ interface TaskState {
   status: TaskStatus;
 }
 
+/** @deprecated A legacy todo-progress adapter. Agent tasks run via WorkerExecutor. */
 export class TaskExecutor {
   private taskStates: Map<string, TaskState> = new Map();
   private progressReporter?: ProgressReporter;

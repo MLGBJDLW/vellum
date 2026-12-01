@@ -176,7 +176,9 @@ describe("Snapshot", () => {
       const result = await Snapshot.track(mockWorkingDir, []);
 
       expect(isOk(result)).toBe(true);
-      expect(mockGitInstance.add).toHaveBeenCalledWith(".");
+      expect(mockGitInstance.raw).toHaveBeenCalledWith(
+        expect.arrayContaining(["ls-files", "--exclude-standard", ":(exclude,glob)**/.vellum/**"])
+      );
     });
 
     it("should return error if shadow repo not initialized", async () => {
@@ -374,7 +376,7 @@ describe("Snapshot", () => {
           return "commit";
         }
         if (args[0] === "ls-tree") {
-          return files.join("\n");
+          return files.join("\0") + "\0";
         }
         if (args[0] === "read-tree" || args[0] === "checkout-index") {
           return "";
@@ -391,8 +393,8 @@ describe("Snapshot", () => {
 
       // Verify git commands were called
       expect(mockGitInstance.raw).toHaveBeenCalledWith(["cat-file", "-t", hash]);
-      expect(mockGitInstance.raw).toHaveBeenCalledWith(["ls-tree", "-r", "--name-only", hash]);
-      expect(mockGitInstance.raw).toHaveBeenCalledWith(["read-tree", hash]);
+      expect(mockGitInstance.raw).toHaveBeenCalledWith(["ls-tree", "-rz", "--name-only", hash]);
+      expect(mockGitInstance.raw).toHaveBeenCalledWith(["read-tree", "--reset", "-u", hash]);
       expect(mockGitInstance.raw).toHaveBeenCalledWith(["checkout-index", "-f", "-a"]);
     });
 

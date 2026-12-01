@@ -199,7 +199,7 @@ describe("git_status", () => {
         .mockResolvedValueOnce(successResult(""));
 
       const tool = createGitStatusTool(createMockGitOps(execMock));
-      await tool.execute({ cwd: "/custom/path" }, ctx);
+      await tool.execute({ cwd: "nested" }, ctx);
 
       // The mock factory is called with the cwd
       expect(execMock).toHaveBeenCalled();

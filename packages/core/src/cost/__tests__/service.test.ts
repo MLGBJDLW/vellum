@@ -134,13 +134,13 @@ describe("calculateCostBreakdown", () => {
     const usage = { inputTokens: 1000, outputTokens: 500, thinkingTokens: 200 };
     const responses = calculateCostBreakdown({ model: "gpt-6.1-sol", provider: "openai", usage });
     const google = calculateCostBreakdown({ model: "gemini-4-argon", provider: "google", usage });
-    // Both model rates are $2 input/$10 output per million; only Google's thoughts are extra.
+    // Google reports candidate output and thoughts separately at $20 per million.
     expect(responses.output).toBeCloseTo(0.003);
     expect(responses.reasoning).toBeCloseTo(0.002);
     expect(responses.total).toBeCloseTo(0.007);
-    expect(google.output).toBeCloseTo(0.005);
-    expect(google.reasoning).toBeCloseTo(0.002);
-    expect(google.total).toBeCloseTo(0.009);
+    expect(google.output).toBeCloseTo(0.01, 6);
+    expect(google.reasoning).toBeCloseTo(0.004, 6);
+    expect(google.total).toBeCloseTo(0.018, 6);
   });
 
   it("does not invent cache rates when a catalog model leaves them unknown", () => {

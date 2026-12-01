@@ -224,7 +224,7 @@ export class GoogleTransform extends AbstractProviderTransform<
     }
 
     // Normalize empty content
-    const normalized = this.normalizeEmptyContent(messages, config);
+    const normalized = this.groupToolResults(this.normalizeEmptyContent(messages, config));
 
     const result: GeminiContent[] = [];
     const isThinkingModel = this.isThinkingModel(config.modelId);
@@ -330,7 +330,8 @@ export class GoogleTransform extends AbstractProviderTransform<
           break;
 
         case "image":
-          parts.push(this.transformImagePart(part));
+        case "document":
+          parts.push(this.transformMediaPart(part));
           break;
 
         case "tool_use":
@@ -369,9 +370,8 @@ export class GoogleTransform extends AbstractProviderTransform<
   /**
    * Transform image content part to Gemini format
    */
-  private transformImagePart(part: ContentPart & { type: "image" }): GeminiPart {
+  private transformMediaPart(part: ContentPart & { type: "image" | "document" }): GeminiPart {
     const isUrl = part.source.startsWith("http://") || part.source.startsWith("https://");
-    const isDataUrl = part.source.startsWith("data:");
 
     if (isUrl) {
       // Use fileData for URLs
@@ -383,21 +383,10 @@ export class GoogleTransform extends AbstractProviderTransform<
       };
     }
 
-    // Extract base64 data from data URL or use raw base64
-    let base64Data: string;
-    if (isDataUrl) {
-      // Extract base64 portion from data URL
-      const matches = part.source.match(/^data:[^;]+;base64,(.+)$/);
-      base64Data = matches?.[1] ?? part.source;
-    } else {
-      base64Data = part.source;
-    }
-
-    // Use inlineData for base64 images
     return {
       inlineData: {
         mimeType: part.mimeType,
-        data: base64Data,
+        data: part.source.replace(/^data:[^;,]+;base64,/i, ""),
       },
     };
   }

@@ -2,8 +2,8 @@
 // Tool Executor - T012, T013, T024, T025, T035, T037a
 // ============================================
 
+import { redactDataUrls } from "@vellum/shared";
 import type { z } from "zod";
-
 import { CONFIG_DEFAULTS } from "../config/defaults.js";
 import { ErrorCode, VellumError } from "../errors/index.js";
 import type { EventBus } from "../events/bus.js";
@@ -162,7 +162,8 @@ export function sanitizeParamsForLogging(
     // Include non-sensitive fields
     else if (typeof value === "string") {
       // Truncate long strings
-      sanitized[key] = value.length > 200 ? `${value.slice(0, 200)}...` : value;
+      const safe = redactDataUrls(value);
+      sanitized[key] = safe.length > 200 ? `${safe.slice(0, 200)}...` : safe;
     } else if (typeof value === "number" || typeof value === "boolean") {
       sanitized[key] = value;
     } else if (Array.isArray(value)) {
@@ -960,7 +961,7 @@ export class ToolExecutor {
         params: sanitizedParams,
         resultType,
         durationMs,
-        error: result.success ? undefined : result.error,
+        error: result.success || !result.error ? undefined : redactDataUrls(result.error),
         callId: context.callId,
         timestamp,
       });

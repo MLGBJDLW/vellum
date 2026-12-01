@@ -1,11 +1,11 @@
+import { expandEnvironmentVariables } from "./env-expansion.js";
+import { getServerConfig, setServerConfig } from "./server-config.js";
+import { ManagedStdioTransport } from "./transports/StdioAdapter.js";
 // ============================================
 // McpServerLifecycle - Connection Lifecycle Management
 // ============================================
 
-import {
-  getDefaultEnvironment,
-  StdioClientTransport,
-} from "@modelcontextprotocol/sdk/client/stdio.js";
+import { getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { type FSWatcher, watch } from "chokidar";
 import { DEFAULT_MCP_TIMEOUT_SECONDS, MCP_CLIENT_NAME } from "./constants.js";
@@ -136,7 +136,8 @@ export class McpServerLifecycle {
    * @param config - Server configuration
    * @returns The created connection
    */
-  async connectToServer(name: string, config: McpServerConfig): Promise<McpConnection> {
+  async connectToServer(name: string, rawConfig: McpServerConfig): Promise<McpConnection> {
+    const config = expandEnvironmentVariables(rawConfig);
     if (!this.connectionStore) {
       throw new McpConnectionError("Connection store not initialized", name);
     }
@@ -145,13 +146,14 @@ export class McpServerLifecycle {
     if (config.disabled) {
       const server: McpServer = {
         name,
-        config: JSON.stringify(config),
+        config: "",
         statusInfo: { status: "disabled" },
         disabled: true,
         uid: this.registry.getOrCreateUid(name),
         toolFilter: this.capabilityDiscovery.extractToolFilter(config),
       };
 
+      setServerConfig(server, rawConfig);
       // Add as a placeholder connection (no client/transport)
       const connection: McpConnection = {
         server,
@@ -166,13 +168,14 @@ export class McpServerLifecycle {
     // Create server entry with connecting status
     const server: McpServer = {
       name,
-      config: JSON.stringify(config),
+      config: "",
       statusInfo: { status: "connecting" },
       timeout: config.timeout ?? DEFAULT_MCP_TIMEOUT_SECONDS,
       uid: this.registry.getOrCreateUid(name),
       toolFilter: this.capabilityDiscovery.extractToolFilter(config),
     };
 
+    setServerConfig(server, rawConfig);
     this.emit("server:status", { serverName: name, status: server.statusInfo });
 
     let transport: Transport | undefined;
@@ -208,7 +211,7 @@ export class McpServerLifecycle {
         const { createRemoteTransport } = await import("./transports/FallbackTransport.js");
         const result = await createRemoteTransport(config, {
           serverName: name,
-          authProvider: this.oauthManager?.getProvider(name, config.url),
+          authProvider: await this.oauthManager?.getOrCreateProvider(name, config.url),
           connect,
         });
         transport = result.transport;
@@ -256,7 +259,11 @@ export class McpServerLifecycle {
 
       // Set status to failed
       const errorMessage = error instanceof Error ? error.message : String(error);
-      server.statusInfo = { status: "failed", error: errorMessage };
+      const pendingAuth =
+        "url" in config && this.oauthManager?.getProvider(name, config.url)?.getPendingAuthUrl();
+      server.statusInfo = pendingAuth
+        ? { status: "needs_auth" }
+        : { status: "failed", error: errorMessage };
 
       // Add failed connection to track status
       const failedConnection: McpConnection = {
@@ -267,10 +274,11 @@ export class McpServerLifecycle {
       this.connectionStore.addConnection(failedConnection);
 
       this.emit("server:status", { serverName: name, status: server.statusInfo });
-      this.emit("server:error", {
-        serverName: name,
-        error: error instanceof Error ? error : new Error(errorMessage),
-      });
+      if (!pendingAuth)
+        this.emit("server:error", {
+          serverName: name,
+          error: error instanceof Error ? error : new Error(errorMessage),
+        });
 
       return failedConnection;
     }
@@ -377,7 +385,7 @@ export class McpServerLifecycle {
       case "stdio": {
         const stdioConfig = config as McpStdioConfig;
 
-        const transport = new StdioClientTransport({
+        const transport = new ManagedStdioTransport({
           command: stdioConfig.command,
           args: stdioConfig.args ?? [],
           cwd: stdioConfig.cwd,
@@ -399,7 +407,7 @@ export class McpServerLifecycle {
         const { createSSETransport } = await import("./transports/SSEAdapter.js");
         const { transport } = await createSSETransport(sseConfig, {
           serverName: name,
-          authProvider: this.oauthManager?.getProvider(name, sseConfig.url),
+          authProvider: await this.oauthManager?.getOrCreateProvider(name, sseConfig.url),
         });
         return transport;
       }
@@ -411,7 +419,7 @@ export class McpServerLifecycle {
         );
         const { transport } = await createStreamableHttpTransport(httpConfig, {
           serverName: name,
-          authProvider: this.oauthManager?.getProvider(name, httpConfig.url),
+          authProvider: await this.oauthManager?.getOrCreateProvider(name, httpConfig.url),
         });
         return transport;
       }
@@ -538,7 +546,7 @@ export class McpServerLifecycle {
       return;
     }
 
-    const config = JSON.parse(connection.server.config) as McpServerConfig;
+    const config = getServerConfig(connection.server);
 
     // Restart the server
     this.restartConnection(serverName, config).catch((error) => {

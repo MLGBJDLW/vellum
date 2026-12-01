@@ -6,6 +6,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { TrustManager } from "../../config/trust-manager.js";
 
 import {
   SKILL_NAME_MAX_LENGTH,
@@ -176,11 +177,21 @@ describe("SkillDiscovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(os.homedir).mockReturnValue(HOME_DIR);
+    vi.spyOn(TrustManager.prototype, "isTrusted").mockReturnValue(true);
   });
 
   // ===========================================================================
   // Constructor Tests
   // ===========================================================================
+
+  it("omits repository sources until the workspace is trusted", async () => {
+    vi.spyOn(TrustManager.prototype, "isTrusted").mockReturnValue(false);
+    const discovery = new SkillDiscovery({ workspacePath: WORKSPACE_PATH });
+    for (const source of ["workspace", "global"] as const) {
+      expect((await discovery.discoverSource(source)).locations).toEqual([]);
+    }
+    expect(fs.readdir).not.toHaveBeenCalled();
+  });
 
   describe("constructor", () => {
     it("should create discovery with default options", () => {

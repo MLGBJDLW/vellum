@@ -36,7 +36,9 @@ describe("readFileTool", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // Default mock for stat - small file size (no warning)
-    vi.mocked(fs.stat).mockResolvedValue({ size: 1000 } as Awaited<ReturnType<typeof fs.stat>>);
+    vi.mocked(fs.stat).mockResolvedValue({ size: 1000, isFile: () => true } as Awaited<
+      ReturnType<typeof fs.stat>
+    >);
   });
 
   describe("definition", () => {

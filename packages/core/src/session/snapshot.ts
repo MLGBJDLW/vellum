@@ -16,6 +16,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { type SimpleGit, type SimpleGitOptions, simpleGit } from "simple-git";
 import { getNoGpgFlags, getSanitizedEnv, SNAPSHOT_GIT_ENV_KEYS } from "../git/safety.js";
+import { ProtectedFilesManager } from "../permission/protected-files.js";
 import type { Result } from "../types/result.js";
 import { Err, Ok } from "../types/result.js";
 
@@ -121,7 +122,10 @@ function createShadowGit(workingDir: string, shadowPath: string): SimpleGit {
   const gpgFlags = getNoGpgFlags();
 
   // Build config object from flags
-  const config: string[] = [];
+  const config: string[] = [
+    "core.hooksPath=" + (process.platform === "win32" ? "NUL" : "/dev/null"),
+    "core.fsmonitor=false",
+  ];
   for (let i = 0; i < gpgFlags.length; i += 2) {
     const flag = gpgFlags[i];
     const value = gpgFlags[i + 1];
@@ -137,6 +141,8 @@ function createShadowGit(workingDir: string, shadowPath: string): SimpleGit {
     maxConcurrentProcesses: 1,
     trimmed: true,
     allowEnvironment: SNAPSHOT_GIT_ENV_KEYS,
+    // These fixed overrides disable hooks and filesystem monitors in a supplied repository.
+    unsafe: { allowUnsafeHooksPath: true, allowUnsafeFsMonitor: true },
     config,
   };
 
@@ -181,6 +187,23 @@ function isValidHash(hash: string): boolean {
  * }
  * ```
  */
+const snapshotWrites = new Map<string, Promise<void>>();
+
+function serializeSnapshot<T>(cwd: string, operation: () => Promise<T>): Promise<T> {
+  const directory = path.resolve(cwd);
+  const key = process.platform === "win32" ? directory.toLowerCase() : directory;
+  const result = (snapshotWrites.get(key) ?? Promise.resolve()).then(operation);
+  const tail = result.then(
+    () => {},
+    () => {}
+  );
+  snapshotWrites.set(key, tail);
+  void tail.then(() => {
+    if (snapshotWrites.get(key) === tail) snapshotWrites.delete(key);
+  });
+  return result;
+}
+
 export namespace Snapshot {
   /**
    * Initializes a shadow Git repository in `.vellum/.git-shadow/`.
@@ -272,6 +295,14 @@ export namespace Snapshot {
     files: string[] = [],
     message?: string
   ): Promise<Result<string, SnapshotError>> {
+    return serializeSnapshot(workingDir, () => trackUnlocked(workingDir, files, message));
+  }
+
+  async function trackUnlocked(
+    workingDir: string,
+    files: string[],
+    message?: string
+  ): Promise<Result<string, SnapshotError>> {
     const resolvedDir = path.resolve(workingDir);
     const shadowPath = getShadowPath(resolvedDir);
 
@@ -297,7 +328,62 @@ export namespace Snapshot {
       // Stage files
       if (files.length === 0) {
         // Track all changed files
-        await git.add(".");
+        // Respect user ignore files and keep Vellum state, dependency trees and
+        // large personal media out of automatic checkpoints, including old repos.
+        const exclude = [
+          ".vellum",
+          ".git",
+          "node_modules",
+          "dist",
+          "build",
+          "target",
+          ".cache",
+          "*.zip",
+          "*.tar",
+          "*.gz",
+          "*.mp4",
+          "*.mkv",
+          "*.mov",
+          "*.iso",
+          "*.exe",
+          "*.dmg",
+        ];
+        const pathspec = [
+          ".",
+          ...exclude.map((pattern) => `:(exclude,glob)**/${pattern}`),
+          ...exclude.map((pattern) => `:(exclude,glob)**/${pattern}/**`),
+        ];
+        const candidates = (
+          await git.raw([
+            "ls-files",
+            "--modified",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ...pathspec,
+          ])
+        )
+          .split("\0")
+          .filter(Boolean);
+        const batch: string[] = [];
+        const protectedFiles = new ProtectedFilesManager();
+        for (const name of new Set(candidates)) {
+          if (protectedFiles.isProtected(name)) continue;
+          const stat = await fs
+            .lstat(path.join(resolvedDir, name))
+            .catch((error: NodeJS.ErrnoException) => {
+              if (error.code === "ENOENT") return null;
+              throw error;
+            });
+          if (stat && (stat.size > 8 * 1024 * 1024 || stat.isDirectory())) continue;
+          batch.push(name);
+          if (batch.length === 64) {
+            await git.raw(["--literal-pathspecs", "add", "-A", "--", ...batch]);
+            batch.length = 0;
+          }
+        }
+        if (batch.length) await git.raw(["--literal-pathspecs", "add", "-A", "--", ...batch]);
       } else {
         // Track specific files
         for (const file of files) {
@@ -308,7 +394,7 @@ export namespace Snapshot {
       }
 
       // Check if there are staged changes
-      const status = await git.status();
+      const status = await git.status(["--untracked-files=no"]);
       const hasChanges =
         status.staged.length > 0 ||
         status.created.length > 0 ||
@@ -500,7 +586,35 @@ export namespace Snapshot {
    * }
    * ```
    */
+  export async function recordCreated(workingDir: string, file: string): Promise<void> {
+    if (!(await isInitialized(workingDir))) return;
+    const relative = path.relative(workingDir, file);
+    if (
+      !relative ||
+      relative === ".." ||
+      relative.startsWith(".." + path.sep) ||
+      path.isAbsolute(relative)
+    )
+      return;
+    if (new ProtectedFilesManager().isProtected(relative)) return;
+    await serializeSnapshot(workingDir, async () => {
+      const git = createShadowGit(
+        path.resolve(workingDir),
+        getShadowPath(path.resolve(workingDir))
+      );
+      // Intent-to-add marks only the path. No file contents enter the object store.
+      await git.raw(["--literal-pathspecs", "add", "--intent-to-add", "--", relative]);
+    });
+  }
+
   export async function restore(
+    workingDir: string,
+    hash: string
+  ): Promise<Result<string[], SnapshotError>> {
+    return serializeSnapshot(workingDir, () => restoreUnlocked(workingDir, hash));
+  }
+
+  async function restoreUnlocked(
     workingDir: string,
     hash: string
   ): Promise<Result<string[], SnapshotError>> {
@@ -538,20 +652,38 @@ export namespace Snapshot {
       }
 
       // Get list of files in the snapshot
-      const filesOutput = await git.raw(["ls-tree", "-r", "--name-only", hash]);
-      const files = filesOutput
-        .trim()
-        .split("\n")
-        .filter((f) => f.trim() !== "");
-
-      if (files.length === 0) {
-        return Ok([]);
+      const files = (await git.raw(["ls-tree", "-rz", "--name-only", hash]))
+        .split("\0")
+        .filter(Boolean);
+      // Reconcile files recorded by the shadow index, including tracked files
+      // added after this checkpoint. Leave unrelated untracked files alone.
+      const conflicts = await git.raw(["ls-files", "--killed", "-z"]);
+      if (conflicts)
+        throw new Error("Untracked files obstruct the checkpoint. Move them aside and retry.");
+      const reintroduced = (
+        await git.raw([
+          "diff",
+          "--cached",
+          "--no-renames",
+          "--diff-filter=D",
+          "--name-only",
+          "-z",
+          hash,
+        ])
+      )
+        .split("\0")
+        .filter(Boolean);
+      for (const file of reintroduced) {
+        const collision = await fs.lstat(path.join(resolvedDir, file)).then(
+          () => true,
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return false;
+            throw error;
+          }
+        );
+        if (collision) throw new Error("An untracked file occupies a checkpoint path: " + file);
       }
-
-      // Use read-tree to load the tree into index
-      await git.raw(["read-tree", hash]);
-
-      // Use checkout-index to restore files to working directory
+      await git.raw(["read-tree", "--reset", "-u", hash]);
       await git.raw(["checkout-index", "-f", "-a"]);
 
       return Ok(files);

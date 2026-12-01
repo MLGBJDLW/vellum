@@ -1,3 +1,4 @@
+import { guideText } from "../i18n/tui-namespace.js";
 /**
  * TipBanner Component
  *
@@ -69,12 +70,15 @@ export const TipBanner = memo(function TipBanner({
     return null;
   }
 
+  const title = guideText(tip.id, "title", tip.title);
+  const content = guideText(tip.id, "content", tip.content);
+
   // Compact mode - single line
   if (compact) {
     return (
       <Box>
         <Text color="cyan">
-          {tip.icon ?? "[i]"} {tip.title}: {tip.content}
+          {tip.icon ?? "[i]"} {title}: {content}
         </Text>
         <Clickable id={`${bannerId}-dismiss`} width="auto" onClick={onDismiss}>
           <Text color="gray"> [d] {t("tip.dismiss")}</Text>
@@ -94,12 +98,12 @@ export const TipBanner = memo(function TipBanner({
     >
       <Box>
         <Text color="cyan" bold>
-          {tip.icon ?? "[i]"} {tip.title}
+          {tip.icon ?? "[i]"} {title}
         </Text>
       </Box>
 
       <Box marginTop={1}>
-        <Text>{tip.content}</Text>
+        <Text>{content}</Text>
       </Box>
 
       {tip.relatedLessonId && (

@@ -273,6 +273,7 @@ export class SessionPermissionManager {
     for (const [, entry] of this.#permissions) {
       // Skip if different type
       if (entry.type !== key.type) continue;
+      if (entry.metadata?.literal === true) continue;
 
       // Skip if no pattern or pattern doesn't match
       if (!entry.pattern || !key.pattern) continue;

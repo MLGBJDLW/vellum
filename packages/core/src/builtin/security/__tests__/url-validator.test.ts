@@ -81,13 +81,10 @@ describe("url-validator", () => {
         expect(isPrivateIP("100.64.255.255")).toBe(true);
       });
 
-      it("should NOT detect IPs outside CGNAT 100.64.x prefix as private", () => {
-        // Note: RFC 6598 CGNAT is 100.64.0.0/10 (100.64-127.x) but implementation
-        // only matches 100.64.x prefix, so 100.127.x is not blocked
-        expect(isPrivateIP("100.127.255.255")).toBe(false);
-        // 100.100.100.200 is also not matched by prefix
-        // Note: isCloudMetadata catches Alibaba's 100.100.100.200 separately
-        expect(isPrivateIP("100.100.100.200")).toBe(false);
+      it("covers the entire RFC 6598 shared address range", () => {
+        expect(isPrivateIP("100.127.255.255")).toBe(true);
+        expect(isPrivateIP("100.100.100.200")).toBe(true);
+        expect(isPrivateIP("100.128.0.0")).toBe(false);
       });
     });
 

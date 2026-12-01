@@ -24,6 +24,7 @@ nul
 lsp.json
 
 # Logs
+/.vellum-test/
 *.log
 npm-debug.log*
 pnpm-debug.log*

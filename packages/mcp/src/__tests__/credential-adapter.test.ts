@@ -107,7 +107,11 @@ describe("credential-adapter", () => {
       });
 
       expect(coreManager.store).toHaveBeenCalledTimes(1);
-      expect(coreManager._credentials.has("mcp:test-server")).toBe(true);
+      expect(coreManager._credentials.get("mcp:test-server")).not.toHaveProperty("metadata");
+      expect(await adapter.resolve("mcp:test-server")).toMatchObject({
+        value: "new-access-token",
+        metadata: { refreshToken: "new-refresh-token", scopes: ["admin"] },
+      });
     });
 
     it("should store with custom key", async () => {

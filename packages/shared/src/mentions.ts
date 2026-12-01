@@ -28,6 +28,7 @@ export type MentionType =
   | "folder"
   | "url"
   | "codebase"
+  | "mcp"
   | "git-diff"
   | "problems"
   | "terminal";
@@ -40,6 +41,7 @@ export const MENTION_TYPES: readonly MentionType[] = [
   "folder",
   "url",
   "codebase",
+  "mcp",
   "git-diff",
   "problems",
   "terminal",
@@ -53,6 +55,7 @@ export const MENTION_TYPES_WITH_VALUE: readonly MentionType[] = [
   "folder",
   "url",
   "codebase",
+  "mcp",
 ] as const;
 
 /**
@@ -117,7 +120,7 @@ export interface MentionSuggestion {
  *
  * Breakdown:
  * - `(?:^|\s)` - Line start or whitespace before @
- * - `@(file|folder|url|codebase|git-diff|problems|terminal)` - Mention type
+ * - `@(file|folder|url|mcp|codebase|git-diff|problems|terminal)` - Mention type
  * - `(?::([^\s]+))?` - Optional colon and value (non-whitespace)
  *
  * Capturing groups:
@@ -125,7 +128,7 @@ export interface MentionSuggestion {
  * - Group 2: Value (if present)
  */
 export const MENTION_REGEX =
-  /(?:^|\s)@(file|folder|url|codebase|git-diff|problems|terminal)(?::([^\s]+))?/g;
+  /(?:^|\s)@(?:(file|folder|url|mcp|codebase|git-diff|problems|terminal)(?::([^\s]+)|(?![\w./\\-]))|((?:[\w.-]*[/\\][^\s]+|[\w-]+\.[\w.-]*[\w-])))/g;
 
 /**
  * Regex to detect partial @ mention for autocomplete triggering.
@@ -137,7 +140,7 @@ export const MENTION_PARTIAL_REGEX = /@([a-z-]*)$/i;
  * Regex to detect @ mention with type and partial value.
  * Used for path/value autocomplete after the colon.
  */
-export const MENTION_VALUE_PARTIAL_REGEX = /@(file|folder|url|codebase):([^\s]*)$/i;
+export const MENTION_VALUE_PARTIAL_REGEX = /@(file|folder|url|mcp|codebase):([^\s]*)$/i;
 
 // =============================================================================
 // Parsing Functions
@@ -165,15 +168,20 @@ export function parseMentions(text: string): Mention[] {
   let match = regex.exec(text);
   while (match !== null) {
     const fullMatch = match[0];
-    const type = match[1] as MentionType;
-    const value = match[2] ?? "";
+    const path = match[3];
+    const type: MentionType = path
+      ? /[/\\]$/.test(path)
+        ? "folder"
+        : "file"
+      : (match[1] as MentionType);
+    const value = path ?? match[2] ?? "";
 
     // Calculate actual start (skip leading whitespace if present)
-    const leadingWhitespace = fullMatch.startsWith(" ") || fullMatch.startsWith("\t") ? 1 : 0;
+    const leadingWhitespace = fullMatch.indexOf("@");
     const atIndex = match.index + leadingWhitespace;
 
     // Build the raw mention string (without leading whitespace)
-    const raw = value ? `@${type}:${value}` : `@${type}`;
+    const raw = fullMatch.slice(leadingWhitespace);
 
     mentions.push({
       type,
@@ -254,6 +262,8 @@ export function validateMentionValue(type: MentionType, value: string): string |
     case "folder":
       // Path validation is lenient - just check for empty
       return value.trim() ? undefined : `@${type} requires a non-empty path`;
+    case "mcp":
+      return /^[^/]+\/.+/.test(value) ? undefined : "Use @mcp:server/resource";
     case "codebase":
       // Codebase search accepts any non-empty query
       return value.trim() ? undefined : "@codebase requires a search query";
@@ -290,6 +300,12 @@ export function getAllMentionSuggestions(): MentionSuggestion[] {
       label: "url",
       description: "Fetch content from a URL",
       example: "@url:https://example.com",
+    },
+    {
+      type: "mcp",
+      label: "mcp",
+      description: "Read a resource from a connected MCP server",
+      example: "@mcp:server/resource",
     },
     {
       type: "codebase",

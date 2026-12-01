@@ -6,13 +6,17 @@
 // @see REQ-001, REQ-019
 
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
 import { getDefaultModelId, type ToolDefinition } from "@vellum/provider";
 import { AgentLevel } from "../../agent/level.js";
 import { AgentLoop, type AgentLoopConfig, type AgentSessionBudget } from "../../agent/loop.js";
 import { MODE_CONFIGS } from "../../agent/modes.js";
 import { TerminationReason } from "../../agent/termination.js";
+import { cleanupBrowser } from "../../builtin/browser.js";
+import { cleanupShellSessions } from "../../builtin/utils/background-shell.js";
 import { PromptLoader } from "../../prompts/prompt-loader.js";
-import { createUserMessage, SessionParts } from "../../session/message.js";
+import { createUserMessage, type SessionMessage, SessionParts } from "../../session/message.js";
 import type { PermissionChecker } from "../../tool/index.js";
 import { getToolInputSchema } from "../../tool/schema.js";
 import type { WorkerCheckpoint, WorkerProgress } from "../orchestrator/checkpoint.js";
@@ -155,6 +159,7 @@ export { WORKER_TOOL_SETS };
  * Configuration options for worker execution.
  */
 export interface WorkerExecutionConfig {
+  subscribeSteering?: (forward: (message: SessionMessage) => void) => () => void;
   checkpoint?: WorkerCheckpoint;
   onCheckpoint?: (checkpoint: WorkerCheckpoint) => Promise<void>;
   onProgress?: (progress: WorkerProgress) => void;
@@ -209,6 +214,51 @@ const DEFAULT_CONFIG = {
 export async function executeWorkerTask(
   workerSlug: string,
   context: WorkerContext,
+  config?: WorkerExecutionConfig
+): Promise<WorkerResult> {
+  const { subsession, signal } = context;
+  const cwd =
+    config?.cwd ??
+    (subsession.context.localMemory.cwd as string) ??
+    (subsession.context.sharedMemory.cwd as string) ??
+    process.cwd();
+  // Writers keep one consistent view for their entire read/modify/write cycle.
+  if (!getWorkerToolSet(workerSlug).includes("write_file"))
+    return runWorker(workerSlug, context, cwd, config);
+  const canonical = await realpath(cwd).catch(() => resolve(cwd));
+  const key = process.platform === "win32" ? canonical.toLowerCase() : canonical;
+  const predecessor = workspaceWriters.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const released = new Promise<void>((done) => {
+    release = done;
+  });
+  const tail = predecessor.then(() => released);
+  workspaceWriters.set(key, tail);
+  let requestAbort: (() => void) | undefined;
+  try {
+    const cancelled = new Promise<void>((done) => {
+      requestAbort = done;
+    });
+    if (requestAbort) signal?.addEventListener("abort", requestAbort, { once: true });
+    if (!signal?.aborted) await Promise.race([predecessor, cancelled]);
+    if (signal?.aborted)
+      return { success: false, error: new Error("Task cancelled before execution") };
+    return await runWorker(workerSlug, context, cwd, config);
+  } finally {
+    if (requestAbort) signal?.removeEventListener("abort", requestAbort);
+    release();
+    void tail.then(() => {
+      if (workspaceWriters.get(key) === tail) workspaceWriters.delete(key);
+    });
+  }
+}
+
+const workspaceWriters = new Map<string, Promise<void>>();
+
+async function runWorker(
+  workerSlug: string,
+  context: WorkerContext,
+  cwd: string,
   config?: WorkerExecutionConfig
 ): Promise<WorkerResult> {
   const { subsession, taskPacket, signal } = context;
@@ -292,13 +342,6 @@ export async function executeWorkerTask(
   // Create session ID for this worker execution
   const sessionId = `worker-${workerSlug}-${randomUUID()}`;
 
-  // Get working directory from context
-  const cwd =
-    config?.cwd ??
-    (subsession.context.localMemory.cwd as string) ??
-    (subsession.context.sharedMemory.cwd as string) ??
-    process.cwd();
-
   const previousIterations = config?.checkpoint?.iterations ?? 0;
   let output = config?.checkpoint?.output ?? "";
   let tokensUsed = config?.checkpoint?.tokensUsed ?? 0;
@@ -375,9 +418,6 @@ export async function executeWorkerTask(
     config?.onProgress?.({ status: "running", iterations: previousIterations + iterations })
   );
   loop.on("toolStart", (_id, toolName) => config?.onProgress?.({ status: "running", toolName }));
-  loop.on("permissionRequired", (_id, toolName) =>
-    config?.onProgress?.({ status: "waiting", toolName })
-  );
   loop.on("permissionGranted", (_id, toolName) =>
     config?.onProgress?.({ status: "running", toolName })
   );
@@ -390,10 +430,12 @@ export async function executeWorkerTask(
     config?.onProgress?.({ status: "running", toolName: "" });
     // Track file modifications
     if (
-      (name === "write_file" || name === "smart_edit" || name === "apply_diff") &&
+      ["write_file", "multi_edit", "apply_diff", "insert_at_line", "search_and_replace"].includes(
+        name
+      ) &&
       result.result.success
     ) {
-      const filePath = (result.result as { path?: string }).path;
+      const filePath = (result.result.output as { path?: string } | undefined)?.path;
       if (filePath && !filesModified.includes(filePath)) {
         filesModified.push(filePath);
       }
@@ -423,6 +465,7 @@ export async function executeWorkerTask(
   );
 
   // Handle abort signal
+  const unsubscribe = config?.subscribeSteering?.((message) => loop.steer(message));
   const onAbort = () => loop.cancel("Parent cancelled delegation");
   signal?.addEventListener("abort", onAbort, { once: true });
   const deadlineTimer =
@@ -455,6 +498,7 @@ export async function executeWorkerTask(
       success,
       data: {
         output,
+        filesModified,
         finalState,
         iterations: previousIterations + loop.getIterationCount(),
       },
@@ -475,8 +519,10 @@ export async function executeWorkerTask(
       tokensUsed,
     };
   } finally {
+    unsubscribe?.();
     signal?.removeEventListener("abort", onAbort);
     if (deadlineTimer) clearTimeout(deadlineTimer);
+    await Promise.all([cleanupShellSessions(sessionId), cleanupBrowser(sessionId)]);
   }
 }
 

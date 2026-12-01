@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "typeRoots": ["./packages/core/node_modules/@types"],
+    "paths": {
+      "@vellum/*": ["./packages/*/src/index.ts"]
+    }
+  },
+  "include": ["packages/*/src"]
+}

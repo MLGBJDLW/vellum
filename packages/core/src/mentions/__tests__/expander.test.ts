@@ -17,6 +17,9 @@ import type { MentionExpansionContext } from "../types.js";
 // =============================================================================
 
 vi.mock("node:fs/promises");
+vi.mock("node:dns/promises", () => ({
+  lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+}));
 vi.mock("simple-git", () => ({
   simpleGit: vi.fn(() => ({
     diff: vi.fn(),
@@ -263,11 +266,9 @@ describe("expandMention - @url", () => {
   });
 
   it("expands URL mention successfully", async () => {
-    mockFetchWithPool.mockResolvedValue({
-      ok: true,
-      headers: new Headers({ "content-type": "text/html" }),
-      text: () => Promise.resolve("<html>content</html>"),
-    });
+    mockFetchWithPool.mockResolvedValue(
+      new Response("<html>content</html>", { headers: { "content-type": "text/html" } })
+    );
 
     const mention = createMention("url", "https://example.com");
     const result = await expandMention(mention, createContext());

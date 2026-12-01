@@ -10,12 +10,12 @@ import { act } from "react";
 import stringWidth from "string-width";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MouseContext } from "../../context/MouseContext.js";
+import { translate } from "../../i18n/tui-namespace.js";
 import { ThemeProvider } from "../../theme/index.js";
 import { globalClickRegistry } from "../../utils/click-region.js";
 import { type MouseEvent, parseMouseEvent } from "../../utils/mouse-parser.js";
 import { OnboardingWizard } from "../OnboardingWizard.js";
 
-vi.mock("../../i18n/index.js", () => ({ useTUITranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../hooks/useTerminalSize.js", () => ({
   useTerminalDimensions: () => ({ width: 100, height: 35, isNarrow: false, maxContentWidth: 98 }),
 }));
@@ -115,7 +115,7 @@ describe("onboarding mouse actions", () => {
     const providers = createProviderSelectStep().getProviders();
     const first = providers[0];
     if (!first) throw new Error("Missing provider fixture");
-    const target = position(screen, first.name);
+    const target = position(screen, translate(`providers.${first.id}.name`));
     await act(async () => {
       wheel(1, target.row);
     });
@@ -135,7 +135,7 @@ describe("onboarding mouse actions", () => {
     const { screen, wizard } = await mount("provider-select");
     const provider = createProviderSelectStep().getProviders()[1];
     if (!provider) throw new Error("Missing provider fixture");
-    await click(screen, provider.name);
+    await click(screen, translate(`providers.${provider.id}.name`));
     expect(wizard.executeProviderSelect).toHaveBeenCalledExactlyOnceWith(provider.id);
     expect(wizard.executeCredentialSetup).not.toHaveBeenCalled();
     expect(wizard.saveConfig).not.toHaveBeenCalled();

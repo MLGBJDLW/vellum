@@ -27,6 +27,7 @@ export const OrchestratorCheckpointSchema = z
         id: z.string().min(1),
         task: z.string().min(1),
         agent: z.string(),
+        dependsOn: z.array(z.string()).optional(),
         status: z.enum(["pending", "running", "completed", "failed", "cancelled"]),
         checkpoint: WorkerCheckpointSchema.optional(),
         result: z

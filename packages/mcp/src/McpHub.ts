@@ -3,6 +3,7 @@
 // ============================================
 
 import type { ToolExecutor, ToolRegistry } from "@vellum/core";
+import { expandEnvironmentVariables } from "./env-expansion.js";
 import { McpConnectionError } from "./errors.js";
 import { type ConnectionProvider, McpCapabilityDiscovery } from "./McpCapabilityDiscovery.js";
 import {
@@ -14,6 +15,7 @@ import { McpIncrementalUpdater } from "./McpIncrementalUpdater.js";
 import { McpOAuthManager, type OAuthCredentialManager } from "./McpOAuthManager.js";
 import { type ConnectionStore, McpServerLifecycle } from "./McpServerLifecycle.js";
 import { McpServerRegistry } from "./McpServerRegistry.js";
+import { getServerConfig } from "./server-config.js";
 // Schema validation is now handled by McpConfigManager
 import type {
   McpConnection,
@@ -161,6 +163,7 @@ export class McpHub implements ConnectionProvider {
   private projectConfigPath?: () => Promise<string | undefined>;
   private clientVersion: string;
   private onEvent?: McpHubOptions["onEvent"];
+  private readonly listeners = new Set<NonNullable<McpHubOptions["onEvent"]>>();
 
   // OAuth credential management
   private credentialManager?: OAuthCredentialManager;
@@ -344,6 +347,10 @@ export class McpHub implements ConnectionProvider {
         }
       }
 
+      if (!globalConfig.success || !projectConfig.success) {
+        throw new Error(globalConfig.error ?? projectConfig.error ?? "Invalid MCP configuration");
+      }
+
       // T044: Plugin .mcp.json files will be loaded by PluginManager
       // and merged here at runtime via updateServerConnections()
 
@@ -367,6 +374,7 @@ export class McpHub implements ConnectionProvider {
    */
   async dispose(): Promise<void> {
     this.isDisposed = true;
+    this.listeners.clear();
 
     // Stop config watching (handles its own cleanup)
     await this.configManager.stopWatching();
@@ -453,10 +461,25 @@ export class McpHub implements ConnectionProvider {
     }
 
     // Parse the stored config
-    const config = JSON.parse(connection.server.config) as McpServerConfig;
+    const config = getServerConfig(connection.server);
 
     // Delegate to lifecycle
     await this.lifecycle.restartConnection(serverName, config);
+  }
+
+  async authorizeServer(name: string, open: (url: string) => Promise<void>): Promise<void> {
+    const connection = this.getConnection(name);
+    if (!this.oauthManager || connection?.server.statusInfo.status !== "needs_auth") {
+      throw new Error("The MCP server has no pending authorization");
+    }
+    const config = expandEnvironmentVariables(getServerConfig(connection.server));
+    if (!("url" in config)) throw new Error("A remote MCP server is required");
+    const current = () => !this.isDisposed && this.getConnection(name) === connection;
+    await this.oauthManager.authorize(name, config.url, open, current);
+    if (!current()) throw new Error("MCP connection changed during authorization");
+    await this.restartConnection(name);
+    if (!this.isServerConnected(name))
+      throw new Error("MCP authorization completed but reconnection failed");
   }
 
   // ============================================
@@ -586,7 +609,7 @@ export class McpHub implements ConnectionProvider {
    */
   getConnection(name: string): McpConnection | undefined {
     const connection = this.connections.find((c) => c.server.name === name);
-    if (connection && this.canConnect && !this.canConnect(JSON.parse(connection.server.config)))
+    if (connection && this.canConnect && !this.canConnect(getServerConfig(connection.server)))
       return undefined;
     return connection;
   }
@@ -728,10 +751,14 @@ export class McpHub implements ConnectionProvider {
   /**
    * Emit an event to the registered listener.
    */
+  subscribe(listener: NonNullable<McpHubOptions["onEvent"]>): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
   private emitEvent<K extends keyof McpHubEvents>(event: K, data: McpHubEvents[K]): void {
-    if (this.onEvent) {
-      this.onEvent(event, data);
-    }
+    this.onEvent?.(event, data);
+    for (const listener of this.listeners) listener(event, data);
   }
 }
 

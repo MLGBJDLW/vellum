@@ -1008,11 +1008,6 @@ export class StorageManager {
       }
     }
 
-    // Log notification in Chinese as requested
-    if (archivedCount > 0) {
-      console.log(`已自动归档 ${archivedCount} 个旧会话`);
-    }
-
     return archivedCount;
   }
 

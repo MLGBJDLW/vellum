@@ -474,7 +474,10 @@ describe("McpHub Tool System", () => {
 
       const result = await hub.readResource("resource-server", "file:///test.txt");
 
-      expect(mockReadResource).toHaveBeenCalledWith({ uri: "file:///test.txt" });
+      expect(mockReadResource).toHaveBeenCalledWith(
+        { uri: "file:///test.txt" },
+        expect.objectContaining({ timeout: expect.any(Number) })
+      );
       expect(result.contents).toHaveLength(1);
       expect(result.contents[0]).toEqual({
         uri: "file:///test.txt",
@@ -595,10 +598,13 @@ describe("McpHub Tool System", () => {
 
       const result = await hub.getPrompt("prompt-server", "summarize", { text: "test content" });
 
-      expect(mockGetPrompt).toHaveBeenCalledWith({
-        name: "summarize",
-        arguments: { text: "test content" },
-      });
+      expect(mockGetPrompt).toHaveBeenCalledWith(
+        {
+          name: "summarize",
+          arguments: { text: "test content" },
+        },
+        expect.objectContaining({ timeout: expect.any(Number) })
+      );
       expect(result.description).toBe("Summarization prompt");
       expect(result.messages).toHaveLength(1);
       expect(result.messages[0]?.role).toBe("user");

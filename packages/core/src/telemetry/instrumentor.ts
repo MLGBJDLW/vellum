@@ -5,6 +5,7 @@
 
 import { context, type Span, SpanStatusCode, trace } from "@opentelemetry/api";
 
+import { redactDataUrls } from "@vellum/shared";
 import type { LLMCallMetadata, LLMResponseData } from "./types.js";
 import { LLM_SEMANTIC_CONVENTIONS } from "./types.js";
 
@@ -100,11 +101,14 @@ export class TelemetryInstrumentor {
    * @param error - The error to record
    */
   private recordError(span: Span, error: unknown): void {
-    span.setStatus({ code: SpanStatusCode.ERROR, message: String(error) });
-    if (error instanceof Error) {
-      span.recordException(error);
-    } else {
-      span.recordException(new Error(String(error)));
+    const message = redactDataUrls(String(error));
+    span.setStatus({ code: SpanStatusCode.ERROR, message });
+    if (!(error instanceof Error)) {
+      span.recordException(new Error(message));
+      return;
     }
+    const stack = error.stack && redactDataUrls(error.stack);
+    if (stack === error.stack && message === String(error)) span.recordException(error);
+    else span.recordException({ name: error.name, message: redactDataUrls(error.message), stack });
   }
 }

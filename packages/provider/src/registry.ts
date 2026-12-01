@@ -197,6 +197,7 @@ function createProviderInstance(type: ProviderType): Provider {
 export class ProviderRegistry {
   /** Cached provider instances */
   private readonly cache: Map<string, Provider> = new Map();
+  private cacheVersion = 0;
 
   /** Credential manager for resolving credentials */
   private readonly credentialManager?: CredentialManagerLike;
@@ -234,13 +235,15 @@ export class ProviderRegistry {
   async get(config: ProviderRegistryConfig): Promise<Provider> {
     const { type, model, apiKey, credential: directCredential } = config;
     const cacheKey = getCacheKey(type, model);
+    const useCache = this.enableCache && !apiKey && !directCredential;
+    const cacheVersion = this.cacheVersion;
 
     if (process.env.VELLUM_DEBUG) {
       console.log(`[Registry] get() called for ${type}, model=${model}`);
     }
 
     // Return cached instance if available and caching is enabled
-    if (this.enableCache) {
+    if (useCache) {
       const cached = this.cache.get(cacheKey);
       if (cached) {
         if (process.env.VELLUM_DEBUG) {
@@ -318,8 +321,8 @@ export class ProviderRegistry {
       await provider.configure(credential);
     }
 
-    // Cache the provider instance
-    if (this.enableCache) {
+    // A credential change may have invalidated this lookup while it was in flight.
+    if (useCache && this.cacheVersion === cacheVersion) {
       this.cache.set(cacheKey, provider);
     }
 
@@ -404,6 +407,7 @@ export class ProviderRegistry {
    * @returns true if provider was removed
    */
   invalidate(type: ProviderType, model?: string): boolean {
+    this.cacheVersion++;
     return this.cache.delete(getCacheKey(type, model));
   }
 
@@ -411,6 +415,7 @@ export class ProviderRegistry {
    * Clear all cached provider instances
    */
   clear(): void {
+    this.cacheVersion++;
     this.cache.clear();
   }
 

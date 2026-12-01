@@ -871,7 +871,7 @@ function MyComponent() {
 }
 ```
 
-Locale files are located in `locales/{lang}/tui.json`.
+Locale files are located in `packages/cli/src/tui/i18n/locales/{lang}/tui.json`.
 
 ---
 
@@ -904,3 +904,15 @@ For complete TypeScript types and API documentation, see the source files in `pa
 - Enter submits an already complete slash command, including `/session list`. Tab or Enter on a partial command completes it. Submitted text clears immediately, and a new draft typed while a command is running is preserved.
 - In the interactive CLI, the primary agent can call `switch_workspace` with an existing directory. For example, ask it to switch to a neighboring project before continuing. Relative paths resolve from the current workspace. The header, Git status, project instructions, skills, task storage, delegation runtime and language services follow the new directory. Conversation history remains in the current session.
 - Workspace changes run as a single tool call after delegated work finishes. Invalid directories, cancelled preparation and failed setup leave the previous workspace active. Subagents cannot change the primary workspace.
+
+## Images and documents
+
+Paste an image into the composer with Ctrl+V or Alt+V when your terminal forwards the key. Bracketed paste also accepts a PNG, JPEG, GIF or WebP data URI. The composer shows an attachment count. Enter sends the image with your text, and Escape clears attachments from an empty draft. The combined draft image limit is 5 MiB. On Linux the native clipboard uses `wl-paste` on Wayland or `xclip` on X11.
+
+Attach a workspace file using `@file:` or ask the agent to use `read_file`. Word documents provide paragraph text, spreadsheets provide sheet names and cell references, and PDFs provide their embedded text. CSV files retain their original rows. A scanned PDF needs OCR before it has searchable text. Image-capable models also receive supported image files and images returned by browser or MCP tools.
+
+## Memory and background commands
+
+Project notes saved with `save_memory` and shown by the memory sidebar share `.vellum/memory.json`. Older namespaced JSON and Markdown notes are imported on the next write. Use `recall_memory` to browse keys or retrieve a note. A personal preference requires explicit approval in a trusted project. Approved personal preferences are stored in `~/.vellum/personal-memory.json` and can appear alongside relevant project notes at the start of a trusted primary session.
+
+To continue work while a command runs, ask the agent to start `shell` with `isBackground: true`. The result includes a `processId`. Use `shell_session` to list jobs, poll recent stdout and stderr, send stdin or stop a process tree. Include a newline in stdin to submit a line. Jobs belong to the current session and are reclaimed when Vellum closes it or changes workspace.

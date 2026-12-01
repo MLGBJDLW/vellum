@@ -7,13 +7,17 @@
  * @module builtin/read-file
  */
 
-import { createReadStream } from "node:fs";
-import { type FileHandle, readFile, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { constants, createReadStream } from "node:fs";
+import { type FileHandle, open, readFile, realpath, stat } from "node:fs/promises";
+import { extname, isAbsolute, parse, relative, resolve } from "node:path";
+import { Worker } from "node:worker_threads";
 import { z } from "zod";
 
+import { ProtectedFilesManager } from "../permission/protected-files.js";
+import { Semaphore } from "../tool/batch.js";
 import { defineTool, fail, ok } from "../types/index.js";
-import { validatePath } from "./utils/index.js";
+import { detectMimeTypeFromExtension, readImageFile } from "../vision/utils.js";
+import { isWithinWorkingDir, validatePath } from "./utils/index.js";
 import { TruncatedOutputManager } from "./utils/shell-helpers.js";
 
 /**
@@ -33,6 +37,103 @@ const WARNING_FILE_SIZE_BYTES = 100 * 1024;
  * Used to provide a token count estimate for the LLM.
  */
 const CHARS_PER_TOKEN = 4;
+
+const documentSlots = new Semaphore(2);
+
+export async function extractDocument(
+  path: string,
+  format: string,
+  signal: AbortSignal,
+  file?: FileHandle
+): Promise<string> {
+  await documentSlots.acquire(signal);
+  try {
+    signal.throwIfAborted();
+    const worker = new Worker(new URL("./document-worker.mjs", import.meta.url), {
+      workerData: { path, format, file },
+      transferList: file ? [file] : [],
+      resourceLimits: { maxOldGenerationSizeMb: 192 },
+      execArgv: [],
+    });
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Document extraction timed out.")), 30_000);
+        const onAbort = () => reject(new Error("Document extraction cancelled."));
+        signal.addEventListener("abort", onAbort, { once: true });
+        worker.once("exit", () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", onAbort);
+          reject(new Error("Document reader exited before returning text."));
+        });
+        worker.once("error", reject);
+        worker.once("message", (message: { text?: string; error?: string }) => {
+          if (message.text !== undefined) resolve(message.text);
+          else reject(new Error(message.error ?? "Document extraction failed."));
+        });
+      });
+    } finally {
+      await worker.terminate();
+    }
+  } finally {
+    documentSlots.release();
+  }
+}
+
+const protectedFiles = new ProtectedFilesManager();
+
+function isSelectableExternalFile(path: string): boolean {
+  if (TruncatedOutputManager.contains(path)) return false;
+  const local = relative(parse(path).root, path);
+  return (
+    !protectedFiles.isProtected(local) &&
+    (process.platform === "win32"
+      ? !path.startsWith("\\\\") && !local.includes(":")
+      : !/^\/(?:proc|sys|dev)(?:\/|$)/u.test(path))
+  );
+}
+
+async function openExternalFile(
+  path: string,
+  approve: (path: string, signal: AbortSignal) => Promise<boolean>,
+  signal: AbortSignal
+) {
+  if (!isSelectableExternalFile(path)) throw new Error("External file access denied.");
+  const canonical = await realpath(path);
+  if (!isSelectableExternalFile(canonical)) throw new Error("External file access denied.");
+  const before = await stat(canonical, { bigint: true });
+  if (!before.isFile()) throw new Error("Select a regular file for external read access.");
+  if (!(await approve(canonical, signal))) throw new Error("External file access denied.");
+  signal.throwIfAborted();
+  const file = await open(
+    canonical,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+  );
+  try {
+    const opened = await file.stat({ bigint: true });
+    if (
+      !opened.isFile() ||
+      opened.dev !== before.dev ||
+      opened.ino !== before.ino ||
+      (await realpath(path)) !== canonical
+    )
+      throw new Error("The selected file changed while requesting approval.");
+    return { file, canonical };
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
+
+export function decodeText(bytes: Buffer | string): string {
+  if (typeof bytes === "string") return bytes;
+  if (bytes.includes(0))
+    throw new Error("Binary file. Attach this file using a supported document or image format.");
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error("This file is not UTF-8 text.");
+  }
+}
 
 /**
  * Result type for file size check
@@ -80,6 +181,7 @@ async function readLargeRange(
     : createReadStream(path, { signal });
   for await (const part of stream) {
     const chunk = part as Buffer;
+    if (chunk.includes(0)) throw new Error("Binary file cannot be read as text.");
     let pos = 0;
     while (pos < chunk.length) {
       const lf = chunk.indexOf(10, pos);
@@ -209,6 +311,7 @@ export type ReadFileParams = z.infer<typeof readFileParamsSchema>;
 
 /** Output type for read_file tool */
 export interface ReadFileOutput {
+  image?: { type: "image"; data: string; mimeType: string };
   /** The file content (or specified line range) */
   content: string;
   /** The resolved path that was read */
@@ -252,10 +355,10 @@ export interface ReadFileOutput {
  * );
  * ```
  */
-export const readFileTool = defineTool({
+export const readFileTool = defineTool<typeof readFileParamsSchema, ReadFileOutput>({
   name: "read_file",
   description:
-    "Read a file's content. Can read entire file or specific line range. " +
+    "Read a file or selected lines. An absolute file outside the workspace requires explicit approval. " +
     'Use lineRange (e.g., "100-250") or startLine/endLine for partial reads. ' +
     "Output includes pagination hints (nextStartLine) for continuing to read large files.",
   parameters: readFileParamsSchema,
@@ -274,11 +377,17 @@ export const readFileTool = defineTool({
     const shellOutput =
       TruncatedOutputManager.contains(requested) ||
       (pathResult.valid && TruncatedOutputManager.contains(pathResult.sanitizedPath));
-    if (!shellOutput && !pathResult.valid) {
+    const external =
+      !shellOutput &&
+      ctx.approveExternalRead &&
+      isAbsolute(input.path) &&
+      !isWithinWorkingDir(requested, ctx.workingDir)
+        ? ctx.approveExternalRead
+        : undefined;
+    if (!shellOutput && !pathResult.valid && !external)
       return fail(pathResult.error ?? "Path traversal not allowed");
-    }
 
-    const resolvedPath = shellOutput ? requested : pathResult.sanitizedPath;
+    let resolvedPath = shellOutput ? requested : pathResult.sanitizedPath;
     let file: FileHandle | undefined;
 
     try {
@@ -290,7 +399,14 @@ export const readFileTool = defineTool({
           return fail("Shell output is unavailable for this session.");
         }
       }
-      const sizeCheck = checkFileSize((await (file ? file.stat() : stat(resolvedPath))).size);
+      if (external) {
+        const approved = await openExternalFile(requested, external, ctx.abortSignal);
+        file = approved.file;
+        resolvedPath = approved.canonical;
+      }
+      const fileInfo = await (file ? file.stat() : stat(resolvedPath));
+      if (!fileInfo.isFile()) return fail("Select a regular file to read.");
+      const sizeCheck = checkFileSize(fileInfo.size);
       // Determine effective start/end (lineRange takes precedence)
       let effectiveStart = input.startLine;
       let effectiveEnd = input.endLine;
@@ -304,9 +420,24 @@ export const readFileTool = defineTool({
         effectiveEnd = parsed.end;
       }
 
+      const format = extname(resolvedPath).toLowerCase();
+      if (!shellOutput && detectMimeTypeFromExtension(resolvedPath)) {
+        const { data, metadata } = await readImageFile(resolvedPath, 5 * 1024 * 1024, file);
+        return ok({
+          path: resolvedPath,
+          content: "Image attachment",
+          image: { type: "image", data, mimeType: metadata.mimeType },
+          totalLines: 1,
+          startLine: 1,
+          endLine: 1,
+          linesRead: { start: 1, end: 1 },
+          hasMoreLines: false,
+        });
+      }
+      const document = !shellOutput && [".pdf", ".docx", ".xlsx"].includes(format);
       let totalLines: number;
       let selectedContent: string;
-      if (!sizeCheck.ok) {
+      if (!document && !sizeCheck.ok) {
         if (effectiveStart === undefined && effectiveEnd === undefined)
           return fail(sizeCheck.error);
         effectiveStart ??= 1;
@@ -321,10 +452,18 @@ export const readFileTool = defineTool({
         totalLines = range.totalLines;
         selectedContent = range.content;
       } else {
-        const text = file ? await file.readFile("utf8") : await readFile(resolvedPath, "utf8");
+        const text = document
+          ? await extractDocument(resolvedPath, format, ctx.abortSignal, file)
+          : decodeText(file ? await file.readFile() : await readFile(resolvedPath));
+        if (document && text.length > MAX_FILE_SIZE_BYTES && effectiveEnd === undefined)
+          effectiveEnd = (effectiveStart ?? 1) + 499;
         const lines = text.split("\n");
         totalLines = lines.length;
+        if (document && effectiveEnd !== undefined)
+          effectiveEnd = Math.min(lines.length, effectiveEnd);
         selectedContent = lines.slice((effectiveStart ?? 1) - 1, effectiveEnd).join("\n");
+        if (document && selectedContent.length > MAX_FILE_SIZE_BYTES)
+          return fail("Requested document section is too large. Select fewer lines.");
       }
 
       // Validate and normalize line range
@@ -368,7 +507,7 @@ export const readFileTool = defineTool({
       }
       return fail("Unknown error occurred while reading file");
     } finally {
-      await file?.close();
+      if (file && file.fd !== -1) await file.close();
     }
   },
 

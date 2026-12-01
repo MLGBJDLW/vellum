@@ -20,7 +20,7 @@ import { buildResponsesRequest, mapResponsesStream } from "../openai-responses.j
 import { anthropicTransform } from "../transforms/anthropic.js";
 import { googleTransform } from "../transforms/google.js";
 import { openaiTransform } from "../transforms/openai.js";
-import type { CompletionParams, ProviderResponseMetadata } from "../types.js";
+import type { CompletionMessage, CompletionParams, ProviderResponseMetadata } from "../types.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -798,6 +798,60 @@ describe("current provider contracts", () => {
 });
 
 describe("audited model catalog", () => {
+  it("migrates December Gemini aliases and uses current standard rates", () => {
+    for (const [oldId, id] of [
+      ["gemini-2.5-pro", "gemini-3.8-flash"],
+      ["gemini-2.5-flash", "gemini-3.5-flash-lite"],
+    ] as const) {
+      expect(getModelReplacement("google", oldId)).toBe(id);
+      expect(getModelInfo("google", oldId)).toEqual(getModelInfo("google", id));
+      expect(normalizeDiscoveredModels("google", [{ name: oldId }])).toEqual([]);
+    }
+    expect(isRetiredModel("google", "gemini-2.5-flash-lite")).toBe(false);
+    for (const model of ["gemini-4-carbon", "gemini-4-argon"])
+      expect(getModelInfo("google", model)).toMatchObject({
+        inputPrice: 4,
+        outputPrice: 20,
+        cacheReadsPrice: 0.2,
+      });
+  });
+
+  it("keeps parallel tool results in one turn, before the next human message", () => {
+    const history: CompletionMessage[] = [
+      { role: "user", content: "Look up both" },
+      {
+        role: "assistant",
+        content: [
+          { type: "tool_use", id: "a", name: "first", input: {} },
+          { type: "tool_use", id: "b", name: "second", input: {} },
+        ],
+      },
+      { role: "user", content: [{ type: "tool_result", toolUseId: "a", content: "one" }] },
+      { role: "user", content: [{ type: "tool_result", toolUseId: "b", content: "two" }] },
+      { role: "user", content: "Summarize both" },
+    ];
+    const claude = anthropicTransform.transformMessages(history, {
+      provider: "anthropic",
+      enableCaching: true,
+    }).data;
+    expect(claude).toHaveLength(4);
+    expect(claude[2]?.content).toEqual([
+      { type: "tool_result", tool_use_id: "a", content: "one" },
+      {
+        type: "tool_result",
+        tool_use_id: "b",
+        content: "two",
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    const gemini = googleTransform.transformMessages(history, { provider: "google" }).data;
+    expect(gemini).toHaveLength(4);
+    expect(gemini[2]?.parts).toMatchObject([
+      { functionResponse: { name: "first" } },
+      { functionResponse: { name: "second" } },
+    ]);
+    expect(history[2]?.content).toHaveLength(1);
+  });
   it("keeps conversational aliases and excludes unsupported Google and OpenAI media routes", () => {
     expect(
       normalizeDiscoveredModels("openai", [

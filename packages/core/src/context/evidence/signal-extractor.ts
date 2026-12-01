@@ -99,15 +99,15 @@ const SIGNAL_TYPE_COUNT = 4;
 
 /** Symbol pattern for camelCase, PascalCase, and snake_case identifiers */
 const SYMBOL_PATTERN =
-  /\b([A-Z][a-z]+[A-Za-z]*|[a-z]+(?:_[a-z]+)+|[a-z][a-zA-Z]*[A-Z][a-zA-Z]*)\b/g;
+  /\b([A-Z][a-z]+[A-Z][A-Za-z]*|[a-z]+(?:_[a-z]+)+|[a-z][a-zA-Z]*[A-Z][a-zA-Z]*)\b/g;
 
 /** File path pattern for common source file extensions */
 const PATH_PATTERN =
-  /(?:^|[\s'"(])([./\w-]+\.(?:ts|js|tsx|jsx|py|rs|go|java|cpp|c|h|rb|swift|kt|scala|vue|svelte))/g;
+  /(?:^|[\s'"(])([./\w-]+\.(?:ts|js|tsx|jsx|py|rs|go|java|cpp|c|h|rb|swift|kt|scala|vue|svelte|md|csv|json|txt|docx|pdf|xlsx))/g;
 
 /** Standalone path pattern for extractPaths */
 const STANDALONE_PATH_PATTERN =
-  /[./\w-]+\.(?:ts|js|tsx|jsx|py|rs|go|java|cpp|c|h|rb|swift|kt|scala|vue|svelte)(?::\d+)?/g;
+  /[./\w-]+\.(?:ts|js|tsx|jsx|py|rs|go|java|cpp|c|h|rb|swift|kt|scala|vue|svelte|md|csv|json|txt|docx|pdf|xlsx)(?::\d+)?/g;
 
 /** Common noise words to filter from error tokens */
 const NOISE_WORDS = new Set([

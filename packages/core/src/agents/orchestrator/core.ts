@@ -138,6 +138,7 @@ export interface OrchestratorConfig {
 
 /** Per-delegation runtime inherited from the calling agent. */
 export interface ExecuteTaskOptions {
+  subscribeSteering?: WorkerExecutionConfig["subscribeSteering"];
   executionId?: string;
   parentSessionId?: string;
   resumeId?: string;
@@ -926,6 +927,7 @@ class OrchestratorCoreImpl implements OrchestratorCore {
           ? plan.subtasks.map((e) => ({
               id: `${id}-${e.id}`,
               task: e.description,
+              dependsOn: e.dependencies.dependsOn.map((dependency) => `${id}-${dependency}`),
               agent: e.suggestedAgent || route(e.description),
               status: "pending",
             }))
@@ -995,30 +997,39 @@ class OrchestratorCoreImpl implements OrchestratorCore {
             if (!entry.agent) break;
             handle = await this.spawnSubagent(entry.agent, entry.task, { taskId: entry.id });
           }
+          const upstream = (
+            entry.dependsOn ?? checkpoint.groups.slice(0, checkpoint.groups.indexOf(group)).flat()
+          )
+            .map((dependency) => checkpoint.tasks.find((candidate) => candidate.id === dependency))
+            .filter((candidate) => candidate?.result?.status === "success")
+            .map(
+              (candidate) => `${candidate?.agent}: ${JSON.stringify(candidate?.result?.data) ?? ""}`
+            );
+          const instructions = [
+            entry.task,
+            ...(loaded ? [`Continuation: ${task}`] : []),
+            ...(upstream.length ? ["Results from prerequisite tasks:", ...upstream] : []),
+          ].join("\n\n");
           let result: { success: boolean; output?: unknown; error?: Error };
           try {
             entry.status = "running";
             await persist();
             progress({ status: "running" });
             result = handle
-              ? await this.runWorkerTask(
-                  handle,
-                  loaded ? `${entry.task}\n\nContinuation: ${task}` : entry.task,
-                  {
-                    ...options,
-                    signal: controller.signal,
-                    providerType: checkpoint.providerType,
-                    model: checkpoint.model,
-                    cwd: checkpoint.cwd,
-                    maxIterations: checkpoint.maxIterations,
-                    workerCheckpoint: entry.checkpoint,
-                    onProgress: progress,
-                    onWorkerCheckpoint: async (workerCheckpoint) => {
-                      entry.checkpoint = workerCheckpoint;
-                      await persist();
-                    },
-                  }
-                )
+              ? await this.runWorkerTask(handle, instructions, {
+                  ...options,
+                  signal: controller.signal,
+                  providerType: checkpoint.providerType,
+                  model: checkpoint.model,
+                  cwd: checkpoint.cwd,
+                  maxIterations: checkpoint.maxIterations,
+                  workerCheckpoint: entry.checkpoint,
+                  onProgress: progress,
+                  onWorkerCheckpoint: async (workerCheckpoint) => {
+                    entry.checkpoint = workerCheckpoint;
+                    await persist();
+                  },
+                })
               : {
                   success: false,
                   error: new Error(`No agent found to handle task at level ${level}`),
@@ -1217,6 +1228,7 @@ class OrchestratorCoreImpl implements OrchestratorCore {
 
         // Configure worker execution
         const execConfig: WorkerExecutionConfig = {
+          subscribeSteering: options.subscribeSteering,
           checkpoint: options.workerCheckpoint,
           onCheckpoint: options.onWorkerCheckpoint,
           onProgress: options.onProgress,

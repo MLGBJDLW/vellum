@@ -200,7 +200,9 @@ export const searchAndReplaceTool = defineTool({
         }
 
         // Apply replacement
-        const newContent = content.replace(regex, input.replacement);
+        const newContent = input.isRegex
+          ? content.replace(regex, input.replacement)
+          : content.replace(regex, () => input.replacement);
 
         // Only write if content changed
         if (newContent !== content) {

@@ -4,6 +4,7 @@
  * @module @vellum/eval
  */
 
+import { findModelInfo, getContextPricingTier } from "@vellum/provider";
 import type { TokenUsage } from "@vellum/shared";
 
 export interface ModelPricing {
@@ -113,8 +114,19 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
  * @param model - Model identifier
  * @returns Estimated cost in USD
  */
-export function calculateCost(usage: TokenUsage, model: string): number {
-  const pricing = MODEL_PRICING[model];
+export function calculateCost(usage: TokenUsage, model: string, provider?: string): number {
+  const info = provider ? findModelInfo(provider, model) : undefined;
+  const tier = getContextPricingTier(info?.tiers, usage.inputTokens);
+  const priced = tier ?? info;
+  const pricing =
+    priced?.inputPrice !== undefined && priced.outputPrice !== undefined
+      ? {
+          inputPrice: priced.inputPrice,
+          outputPrice: priced.outputPrice,
+          cacheReadPrice: priced.cacheReadsPrice ?? info?.cacheReadsPrice,
+          cacheWritePrice: priced.cacheWritesPrice ?? info?.cacheWritesPrice,
+        }
+      : MODEL_PRICING[model];
   if (!pricing) {
     // Unknown model, return 0
     return 0;

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { killProcessTree } from "@vellum/sandbox";
 import { createMessageConnection, type MessageConnection } from "vscode-jsonrpc";
 import { StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
 import type {
@@ -259,7 +260,7 @@ export class LanguageClient implements LspConnection {
           ? this.diagnosticsCache.get(uri)
           : undefined;
     const version = await this.syncDocument(filePath, after);
-    const diagnostics = await this.waitForDiagnostics(filePath, 500);
+    const diagnostics = await this.waitForDiagnostics(filePath, 2500);
     if (this.openFiles.get(uri) !== version) return [];
     // Ignore line shifts. A multiset still captures repeated occurrences of the same error.
     const key = (item: Diagnostic) => JSON.stringify([item.source, item.code, item.message]);
@@ -493,7 +494,8 @@ export class LanguageClient implements LspConnection {
       clearTimeout(exitTimer);
       connection?.dispose();
       if (child && child.exitCode === null && child.signalCode === null && !child.killed) {
-        child.kill();
+        if (process.platform === "win32" && child.pid) await killProcessTree(child.pid);
+        else child.kill();
       }
     }
   }

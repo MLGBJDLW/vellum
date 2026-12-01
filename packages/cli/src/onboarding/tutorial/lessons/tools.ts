@@ -3,7 +3,7 @@
  *
  * Lesson covering tool usage and capabilities.
  *
- * @module cli/onboarding/tutorial/lessons/tools
+ * @module cli/onboarding/tutorial/lessons/help tools
  */
 
 import type { Lesson } from "../types.js";
@@ -25,19 +25,8 @@ export const toolsLesson: Lesson = {
     {
       id: "tools-intro",
       title: "Introduction to Tools",
-      content: `
-**What are Tools?**
-
-Tools are powerful capabilities that Vellum can use to help you:
-
-• **Read files** - Access and understand your code
-• **Edit files** - Make changes to your codebase
-• **Run commands** - Execute shell commands
-• **Search** - Find code across your project
-• **And more!**
-
-Tools work automatically when you ask the AI to do something.
-      `.trim(),
+      content:
+        "Tools let the assistant read documents, search files, edit content, and run commands. Requests name the tool and the resource it will use.",
       action: "read",
       estimatedDuration: 30,
     },
@@ -45,18 +34,18 @@ Tools work automatically when you ask the AI to do something.
       id: "tools-list",
       title: "Listing Available Tools",
       content: `
-**The /tools Command**
+**Tool-related commands**
 
-To see all available tools:
+To explore commands for working with tools:
 
-Try typing: /tools
+Try typing: /help tools
 
-This shows every tool Vellum can use and its description.
+The help page lists commands in the tools category and explains what each one does.
       `.trim(),
       action: "command",
-      command: "/tools",
-      expectedOutcome: "A list of available tools with descriptions",
-      hint: "Type /tools and press Enter",
+      command: "/help tools",
+      expectedOutcome: "A list of tool-related commands with descriptions",
+      hint: "Type /help tools and press Enter",
       estimatedDuration: 30,
     },
     {
@@ -82,19 +71,8 @@ Each category serves different needs.
     {
       id: "tools-permissions",
       title: "Tool Permissions",
-      content: `
-**Security & Permissions**
-
-Some tools require approval before running:
-
-• **File edits** - Confirm before modifying files
-• **Shell commands** - Approve potentially dangerous commands
-• **Network** - Authorize external requests
-
-You control what Vellum can do!
-
-💡 Use /permission to manage approvals.
-      `.trim(),
+      content:
+        "Use /permissions to inspect or change approvals. Check the operation and the target in the approval dialog, then allow it once, remember it for this session, or reject it. Use /permissions revoke to forget session grants.",
       action: "read",
       hint: "You can always deny a tool action",
       estimatedDuration: 45,
@@ -102,18 +80,8 @@ You control what Vellum can do!
     {
       id: "tools-natural",
       title: "Natural Language Usage",
-      content: `
-**Just Ask!**
-
-You don't need to know tool names. Just describe what you want:
-
-✅ "Show me the contents of package.json"
-✅ "Find all TypeScript files with TODO comments"
-✅ "Run the tests"
-✅ "Create a new component called Button"
-
-Vellum picks the right tools automatically.
-      `.trim(),
+      content:
+        "For example, ask the assistant to read the meeting notes in the workspace and save agreed actions to meeting-summary.md.",
       action: "read",
       hint: "Be specific about what you want to achieve",
       estimatedDuration: 30,
@@ -121,18 +89,8 @@ Vellum picks the right tools automatically.
     {
       id: "tools-practice",
       title: "Practice: List Files",
-      content: `
-**Let's Try It!**
-
-Ask Vellum to list files in the current directory:
-
-Example prompts:
-• "What files are in this directory?"
-• "List the contents of this folder"
-• "Show me the project structure"
-
-Try one of these or write your own!
-      `.trim(),
+      content:
+        "Ask the assistant to list the documents in the workspace and group them by file type. Check the result against the files you expected.",
       action: "interact",
       expectedOutcome: "Vellum should use the file listing tool",
       hint: "Just type a natural language request",
@@ -141,23 +99,8 @@ Try one of these or write your own!
     {
       id: "tools-complete",
       title: "Tools Complete!",
-      content: `
-🎉 **Great Job!**
-
-You now understand Vellum's tool system:
-
-✅ What tools are and how they work
-✅ How to list available tools
-✅ Tool categories and permissions
-✅ Natural language tool usage
-
-**Pro Tips:**
-• Let Vellum choose tools automatically
-• Review tool actions before approving
-• Use /tools to explore capabilities
-
-Next: Try the "Modes" tutorial! 🎯
-      `.trim(),
+      content:
+        "You can inspect tool-related commands, review requests, and manage remembered approvals. Run /tutorial next to continue.",
       action: "complete",
       estimatedDuration: 15,
     },

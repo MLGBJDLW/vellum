@@ -7,11 +7,11 @@
  * @module cli/commands/session/search
  */
 
-import { select } from "@inquirer/prompts";
 import type { SearchService, Session, SessionSearchHit, StorageManager } from "@vellum/core";
 
 import type { CommandContext, CommandResult, SlashCommand } from "../types.js";
 import { error, pending, success } from "../types.js";
+import { sessionText } from "./text.js";
 
 // =============================================================================
 // Constants
@@ -21,11 +21,6 @@ import { error, pending, success } from "../types.js";
  * Maximum number of search results to display.
  */
 const MAX_DISPLAY_RESULTS = 20;
-
-/**
- * Number of results per page in interactive selector.
- */
-const RESULTS_PER_PAGE = 10;
 
 // =============================================================================
 // Search Result Formatting
@@ -56,17 +51,24 @@ function formatSearchResult(hit: SessionSearchHit, index: number): string {
 function formatSearchResults(hits: SessionSearchHit[], query: string): string {
   const lines: string[] = [];
 
-  lines.push(`🔍 搜索结果: "${query}"`);
+  lines.push(sessionText(`🔍 Search results: "${query}"`, `🔍 搜索结果: "${query}"`));
   lines.push("━".repeat(50));
 
   if (hits.length === 0) {
     lines.push("");
-    lines.push("  未找到匹配的会话");
+    lines.push(sessionText("  No matching sessions", "  未找到匹配的会话"));
     lines.push("");
-    lines.push("提示:");
-    lines.push("  • 尝试使用不同的关键词");
-    lines.push("  • 使用更少或更通用的搜索词");
-    lines.push("  • 使用 /search --rebuild 重建索引");
+    lines.push(sessionText("Tips:", "提示:"));
+    lines.push(sessionText("  • Try different keywords", "  • 尝试使用不同的关键词"));
+    lines.push(
+      sessionText("  • Try fewer or more general search terms", "  • 使用更少或更通用的搜索词")
+    );
+    lines.push(
+      sessionText(
+        "  • Use /search --rebuild to rebuild the index",
+        "  • 使用 /search --rebuild 重建索引"
+      )
+    );
   } else {
     lines.push("");
     for (let i = 0; i < hits.length; i++) {
@@ -75,70 +77,14 @@ function formatSearchResults(hits: SessionSearchHit[], query: string): string {
       lines.push(`  ${formatSearchResult(hit, i + 1)}`);
     }
     lines.push("");
-    lines.push(`找到 ${hits.length} 个匹配会话`);
+    lines.push(
+      sessionText(`Found ${hits.length} matching sessions`, `找到 ${hits.length} 个匹配会话`)
+    );
   }
 
   lines.push("━".repeat(50));
 
   return lines.join("\n");
-}
-
-// =============================================================================
-// Interactive Session Selection
-// =============================================================================
-
-/**
- * Options for interactive search result selection.
- */
-interface SearchSelectOptions {
-  /** Search hits to select from */
-  hits: SessionSearchHit[];
-  /** Storage manager for loading sessions */
-  storage: StorageManager;
-  /** Original search query (for display) */
-  query: string;
-}
-
-/**
- * Interactively select a session from search results.
- *
- * @param options - Selection options
- * @returns Selected session or null if cancelled
- */
-async function selectFromSearchResults(options: SearchSelectOptions): Promise<Session | null> {
-  const { hits, storage, query } = options;
-
-  if (hits.length === 0) {
-    return null;
-  }
-
-  // Build choices for inquirer
-  interface SearchChoice {
-    name: string;
-    value: string;
-    description?: string;
-  }
-
-  const choices: SearchChoice[] = hits.map((hit, idx) => ({
-    name: formatSearchResult(hit, idx + 1),
-    value: hit.sessionId,
-    description: hit.snippet,
-  }));
-
-  try {
-    const selectedId = await select({
-      message: `选择要恢复的会话 (搜索: "${query}"):`,
-      choices,
-      pageSize: RESULTS_PER_PAGE,
-    });
-
-    // Load the selected session
-    const session = await storage.load(selectedId);
-    return session;
-  } catch {
-    // User cancelled (Ctrl+C)
-    return null;
-  }
 }
 
 // =============================================================================
@@ -194,21 +140,27 @@ async function handleInteractiveSelection(
   query: string,
   ctx: CommandContext
 ): Promise<CommandResult> {
-  const session = await selectFromSearchResults({ hits, storage, query });
-
-  if (!session) {
-    return error("COMMAND_ABORTED", "已取消选择");
-  }
-
-  const eventData: SearchSessionEventData = { session, query };
-  ctx.emit("session:search", eventData);
-
-  return success(`正在恢复会话: ${session.metadata.title}`, {
-    session,
-    sessionId: session.metadata.id,
-    title: session.metadata.title,
-    query,
-  });
+  const options = hits.map((hit, i) => formatSearchResult(hit, i + 1));
+  return {
+    kind: "interactive",
+    prompt: {
+      inputType: "select",
+      message: sessionText("Choose a session", "选择会话"),
+      options,
+      handler: async (value) => {
+        const hit = hits[options.indexOf(value)];
+        if (!hit) return error("INVALID_ARGUMENT", sessionText("Unknown session", "未知会话"));
+        const session = await storage.load(hit.sessionId);
+        ctx.emit("session:search", { session, query } satisfies SearchSessionEventData);
+        return success(
+          sessionText(
+            `Resuming ${session.metadata.title}`,
+            `正在恢复会话: ${session.metadata.title}`
+          )
+        );
+      },
+    },
+  };
 }
 
 /**
@@ -256,7 +208,7 @@ export function createSearchCommand(
     description: "Search historical sessions by keywords",
     kind: "builtin",
     category: "session",
-    aliases: ["find", "s"],
+    aliases: ["find"],
     positionalArgs: [
       {
         name: "query",
@@ -311,16 +263,19 @@ export function createSearchCommand(
       // Handle rebuild request
       if (rebuildIndex) {
         return pending({
-          message: "正在重建搜索索引...",
+          message: sessionText("Rebuilding the search index...", "正在重建搜索索引..."),
           showProgress: true,
           promise: (async (): Promise<CommandResult> => {
             try {
               await searchService.rebuildIndex();
-              return success("✅ 搜索索引重建完成");
+              return success(sessionText("✅ Search index rebuilt", "✅ 搜索索引重建完成"));
             } catch (err) {
               return error(
                 "INTERNAL_ERROR",
-                `重建索引失败: ${err instanceof Error ? err.message : String(err)}`
+                sessionText(
+                  `Index rebuild failed: ${err instanceof Error ? err.message : String(err)}`,
+                  `重建索引失败: ${err instanceof Error ? err.message : String(err)}`
+                )
               );
             }
           })(),
@@ -329,10 +284,13 @@ export function createSearchCommand(
 
       // No query provided - show usage or enter interactive mode
       if (!query || query.trim().length === 0) {
-        return error("MISSING_ARGUMENT", "请提供搜索关键词", [
-          "/search <关键词>      - 搜索会话",
-          "/search --rebuild     - 重建索引",
-          "/help search          - 查看完整帮助",
+        return error("MISSING_ARGUMENT", sessionText("Enter a search term", "请提供搜索关键词"), [
+          sessionText("/search <query>      - Search sessions", "/search <关键词>      - 搜索会话"),
+          sessionText(
+            "/search --rebuild     - Rebuild the index",
+            "/search --rebuild     - 重建索引"
+          ),
+          sessionText("/help search          - Show help", "/help search          - 查看完整帮助"),
         ]);
       }
 
@@ -340,7 +298,7 @@ export function createSearchCommand(
 
       // Perform search
       return pending({
-        message: `正在搜索: "${trimmedQuery}"...`,
+        message: sessionText(`Searching: "${trimmedQuery}"...`, `正在搜索: "${trimmedQuery}"...`),
         showProgress: true,
         promise: (async (): Promise<CommandResult> => {
           try {
@@ -356,7 +314,10 @@ export function createSearchCommand(
           } catch (err) {
             return error(
               "INTERNAL_ERROR",
-              `搜索失败: ${err instanceof Error ? err.message : String(err)}`
+              sessionText(
+                `Search failed: ${err instanceof Error ? err.message : String(err)}`,
+                `搜索失败: ${err instanceof Error ? err.message : String(err)}`
+              )
             );
           }
         })(),
@@ -382,7 +343,7 @@ export const searchCommand: SlashCommand = {
   description: "Search historical sessions by keywords",
   kind: "builtin",
   category: "session",
-  aliases: ["find", "s"],
+  aliases: ["find"],
   positionalArgs: [
     {
       name: "query",

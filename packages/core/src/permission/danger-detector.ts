@@ -92,6 +92,7 @@ const DANGEROUS_PIPE_PATTERNS: readonly RegExp[] = [
   /\|\s*fish\b/i,
   /\|\s*powershell\b/i,
   /\|\s*pwsh\b/i,
+  /\|\s*(?:iex|invoke-expression)\b/i,
 
   // Input piped to privilege escalation
   /\|\s*sudo\b/i,
@@ -182,6 +183,26 @@ export class DangerousOperationDetector {
   checkCommand(command: string, options: CommandCheckOptions = {}): DangerCheckResult {
     const trimmedCommand = command.trim();
     const riskFactors: string[] = [];
+    if (/(?:^|[;&|])\s*(?:format-volume|clear-disk|initialize-disk)\b/i.test(trimmedCommand)) {
+      return {
+        isDangerous: true,
+        reason: "Destructive disk operation",
+        severity: "critical",
+        operationType: "command",
+      };
+    }
+    if (
+      /(?:^|[;&|])\s*(?:remove-item|rm|ri|del|erase|rd|rmdir)\b[^;&|\n]*?(?:-recurse\b|\/s\b)/i.test(
+        trimmedCommand
+      )
+    ) {
+      return {
+        isDangerous: true,
+        reason: "Recursive file removal",
+        severity: "high",
+        operationType: "command",
+      };
+    }
 
     // Check for dangerous pipe patterns (EC-005)
     const pipeCheck = this.#checkPipePatterns(trimmedCommand);

@@ -246,8 +246,8 @@ export const TimeoutsConfigSchema = z.object({
   mcpShutdown: z.number().optional(),
   /** Agent delegation */
   delegation: z.number().optional(),
-  /** LLM stream timeout */
-  llmStream: z.number().optional(),
+  /** Idle timeout between provider events in milliseconds (0 = unlimited). */
+  llmStream: z.number().int().min(0).max(2_147_483_647).optional(),
   /** Git local operations */
   gitLocal: z.number().optional(),
   /** Git network operations */

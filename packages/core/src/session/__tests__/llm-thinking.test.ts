@@ -10,6 +10,7 @@ import type {
 } from "@vellum/provider";
 import { describe, expect, it } from "vitest";
 import { LLM } from "../llm.js";
+import { createUserMessage, SessionParts, toModelMessages } from "../message.js";
 
 type CapturedParams = {
   thinking?: {
@@ -47,6 +48,34 @@ function createMockProvider(onParams: (params: CompletionParams) => void): LLMPr
 }
 
 describe("LLM.stream thinking gating", () => {
+  it("preserves attached PDFs and images when replaying a conversation on different models", async () => {
+    const messages = toModelMessages([
+      createUserMessage([
+        SessionParts.file("data:application/pdf;base64,JVBERg==", "report.pdf", "application/pdf"),
+        SessionParts.file("data:image/png;base64,cG5n", "chart.png"),
+      ]),
+    ]);
+    const requests: CompletionParams[] = [];
+    const provider = createMockProvider((params) => requests.push(params));
+    LLM.initialize({ get: async () => provider } as unknown as ProviderRegistry);
+    for (const [providerType, model] of [
+      ["anthropic", "claude-sonnet-5-5"],
+      ["deepseek", "deepseek-v4-pro"],
+    ] as const) {
+      for await (const _ of LLM.stream({ providerType, model, messages })) {
+        /* consume stream */
+      }
+    }
+    expect(requests[0]?.messages[0]?.content).toMatchObject([
+      { type: "document", filename: "report.pdf" },
+      { type: "image", mimeType: "image/png" },
+    ]);
+    expect(requests[1]?.messages[0]?.content).toMatchObject([
+      { type: "text", text: expect.stringContaining("report.pdf") },
+      { type: "text", text: expect.stringContaining("Image omitted") },
+    ]);
+    expect(messages[0]?.content).toEqual(requests[0]?.messages[0]?.content);
+  });
   it.each([undefined, "none"] as const)(
     "preserves the user's opt-out on a toggle-only model (effort=%s)",
     async (reasoningEffort) => {
@@ -178,10 +207,12 @@ describe("LLM.stream thinking gating", () => {
         maxTokens: 100_000,
         abortSignal: controller.signal,
       })) {
-        /* consume */
+        expect(captured?.abortSignal?.aborted).toBe(false);
+        controller.abort("user cancellation");
+        expect(captured?.abortSignal?.reason).toBe("user cancellation");
+        break;
       }
       expect(captured?.maxTokens).toBe(100_000);
-      expect(captured?.abortSignal).toBe(controller.signal);
     }
   );
 

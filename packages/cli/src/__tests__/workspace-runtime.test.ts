@@ -1,3 +1,5 @@
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createAgentFactory,
@@ -24,8 +26,8 @@ vi.mock("@vellum/core", async (importOriginal) => {
   };
 });
 
-const firstRoot = join(process.cwd(), "workspace-a");
-const nextRoot = join(process.cwd(), "workspace-b");
+const firstRoot = join(tmpdir(), "vellum-runtime-workspace-a");
+const nextRoot = join(tmpdir(), "vellum-runtime-workspace-b");
 let runtime: WorkspaceRuntime;
 const mode = vi.fn(() => "orch");
 const role = vi.fn<() => string | undefined>(() => undefined);
@@ -47,6 +49,29 @@ afterEach(async () => {
 });
 
 describe("CLI workspace services", () => {
+  it("does not adopt the global configuration through a home directory alias", async () => {
+    const fixture = await mkdtemp(join(tmpdir(), "vellum-home-alias-"));
+    const home = join(fixture, "home");
+    const alias = join(fixture, "alias");
+    const workspace = join(alias, "documents");
+    try {
+      await mkdir(join(home, ".vellum"), { recursive: true });
+      await mkdir(join(home, "documents"));
+      await symlink(home, alias, process.platform === "win32" ? "junction" : "dir");
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("USERPROFILE", home);
+      const prepared = await runtime.prepare(workspace);
+      try {
+        expect(prepared.projectRoot).toBe(workspace);
+      } finally {
+        await prepared.dispose();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(fixture, { recursive: true, force: true });
+    }
+  });
+
   it("prepares without publishing and commits the same live tool container for parent and children", async () => {
     const lspPanel = getLspManager();
     const refreshPanel = vi.fn();

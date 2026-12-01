@@ -154,7 +154,7 @@ export async function executeUpdateCommand(
   }
 
   // If no update available, we're done
-  if (!info.hasUpdate) {
+  if (options.version ? options.version === currentVersion : !info.hasUpdate) {
     return {
       success: true,
       exitCode: EXIT_CODES.SUCCESS,
@@ -176,6 +176,14 @@ export async function executeUpdateCommand(
 
   // Confirm update unless --force
   if (!options.force && !options.dryRun) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      return {
+        success: false,
+        exitCode: EXIT_CODES.ERROR,
+        updateAvailable: true,
+        message: "Use --force to install a version non-interactively, or --check to inspect it.",
+      };
+    }
     const shouldUpdate = await confirm({
       message: `Update to v${options.version ?? info.latestVersion}?`,
       default: true,
@@ -211,7 +219,9 @@ export async function executeUpdateCommand(
   if (!updateResult.success) {
     console.log(chalk.red(`\n✗ Update failed: ${updateResult.error}`));
     console.log(chalk.dim("\nYou can try updating manually:"));
-    console.log(chalk.dim(`  ${pm} install -g @butlerw/vellum@${targetVersion}`));
+    console.log(
+      chalk.dim(`  ${pm} ${pm === "pnpm" ? "add" : "install"} -g @butlerw/vellum@${targetVersion}`)
+    );
 
     return {
       success: false,

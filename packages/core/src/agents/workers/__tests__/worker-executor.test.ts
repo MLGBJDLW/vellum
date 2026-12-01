@@ -67,7 +67,7 @@ describe("Worker Executor", () => {
 
     it("read-only workers should not have write tools", () => {
       const readOnlyWorkers = ["analyst", "researcher", "security"];
-      const writeTools = ["write_file", "bash", "shell", "smart_edit", "apply_diff"];
+      const writeTools = ["write_file", "bash", "shell", "multi_edit", "apply_diff"];
 
       for (const worker of readOnlyWorkers) {
         const toolSet = WORKER_TOOL_SETS[worker];
@@ -82,7 +82,7 @@ describe("Worker Executor", () => {
       expect(coderTools).toContain("read_file");
       expect(coderTools).toContain("write_file");
       expect(coderTools).toContain("bash");
-      expect(coderTools).toContain("smart_edit");
+      expect(coderTools).toContain("multi_edit");
       expect(coderTools).toContain("search_files");
     });
 

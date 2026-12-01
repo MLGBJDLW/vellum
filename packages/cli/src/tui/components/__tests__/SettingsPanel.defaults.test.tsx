@@ -73,7 +73,7 @@ describe("saved default preferences panel", () => {
       const screen = await mount(category);
       const frame = screen.lastFrame() ?? "";
       expect(frame).toContain("Edits save defaults for the next session.");
-      expect(frame).toContain("Current mode and Thinking: use footer controls.");
+      expect(frame).toContain("Theme, mode and thinking changes also apply now.");
       expect(frame).toContain("Esc to close");
       expect(frame).toContain("Space: toggle");
       for (const label of ["General", "Model", "Coding Mode", "Theme", "Diff View", "Thinking"]) {

@@ -379,7 +379,10 @@ describe("McpHub Integration Tests (T050)", () => {
 
       const result = await hub.readResource("test-server", "file:///test.txt");
 
-      expect(mockReadResource).toHaveBeenCalledWith({ uri: "file:///test.txt" });
+      expect(mockReadResource).toHaveBeenCalledWith(
+        { uri: "file:///test.txt" },
+        expect.objectContaining({ timeout: expect.any(Number) })
+      );
       expect(result.contents).toHaveLength(1);
       expect((result.contents[0] as { text: string }).text).toBe("File content");
     });
@@ -427,10 +430,13 @@ describe("McpHub Integration Tests (T050)", () => {
 
       const result = await hub.getPrompt("test-server", "summarize", { text: "Test content" });
 
-      expect(mockGetPrompt).toHaveBeenCalledWith({
-        name: "summarize",
-        arguments: { text: "Test content" },
-      });
+      expect(mockGetPrompt).toHaveBeenCalledWith(
+        {
+          name: "summarize",
+          arguments: { text: "Test content" },
+        },
+        expect.objectContaining({ timeout: expect.any(Number) })
+      );
       expect(result.description).toBe("Summarize text");
       expect(result.messages).toHaveLength(1);
       expect(result.messages[0]?.role).toBe("user");

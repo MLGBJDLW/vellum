@@ -270,7 +270,7 @@ describe("git_conflict_info", () => {
     const tool = createGitConflictInfoTool(createMockGitOps(execMock), {
       readFile: readFileMock,
     });
-    await tool.execute({ cwd: "/custom/path" }, ctx);
+    await tool.execute({ cwd: "nested" }, ctx);
 
     expect(createMockGitOps(execMock)).toBeDefined();
   });
@@ -307,7 +307,7 @@ describe("git_resolve_conflict", () => {
       expect(output.resolved).toBe(true);
       expect(output.strategy).toBe("ours");
       expect(execMock).toHaveBeenCalledWith(
-        ["checkout", "--ours", "conflict.ts"],
+        ["checkout", "--ours", "--", "conflict.ts"],
         expect.any(Object)
       );
     });
@@ -320,7 +320,7 @@ describe("git_resolve_conflict", () => {
       });
       await tool.execute({ path: "conflict.ts", strategy: "ours" }, ctx);
 
-      expect(execMock).toHaveBeenCalledWith(["add", "conflict.ts"], expect.any(Object));
+      expect(execMock).toHaveBeenCalledWith(["add", "--", "conflict.ts"], expect.any(Object));
     });
   });
 
@@ -340,7 +340,7 @@ describe("git_resolve_conflict", () => {
       expect(output.resolved).toBe(true);
       expect(output.strategy).toBe("theirs");
       expect(execMock).toHaveBeenCalledWith(
-        ["checkout", "--theirs", "conflict.ts"],
+        ["checkout", "--theirs", "--", "conflict.ts"],
         expect.any(Object)
       );
     });

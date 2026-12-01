@@ -72,6 +72,8 @@ export const BUILTIN_TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
   read: {
     tools: [
       "read_file",
+      "glob",
+      "read_many_files",
       "list_dir",
       "search_files",
       "codebase_search",
@@ -88,14 +90,19 @@ export const BUILTIN_TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
       "apply_diff",
       "apply_patch",
       "search_and_replace",
-      "smart_edit",
+      "multi_edit",
+      "copy_file",
+      "move_file",
+      "delete_file",
+      "insert_at_line",
+      "create_directory",
       "save_memory",
     ],
     description: "File writing and modification tools",
   },
 
   execute: {
-    tools: ["bash", "shell"],
+    tools: ["bash", "shell", "shell_session"],
     description: "Shell and command execution tools",
   },
 
@@ -122,6 +129,7 @@ export const BUILTIN_TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
       "ask_followup_question",
       "attempt_completion",
       "todo_manage",
+      "todo_write",
       "switch_workspace",
     ],
     description: "Agent control, delegation, and task management tools",

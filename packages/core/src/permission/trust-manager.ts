@@ -35,7 +35,8 @@ export interface TrustPresetManagerOptions {
   /** Trusted folders manager instance */
   trustedFolders?: TrustedFoldersManager;
   /** Current workspace path (for trust verification) */
-  workspacePath?: string;
+  workspacePath?: string | (() => string);
+  isWorkspaceTrusted?: (path: string) => boolean;
   /** Callback for yolo mode confirmation (REQ-016) */
   confirmYoloMode?: () => Promise<boolean>;
 }
@@ -117,12 +118,13 @@ const TRUST_ORDER: readonly TrustPreset[] = [
  * ```
  */
 export class TrustPresetManager {
-  readonly #cliPreset?: TrustPreset;
+  #cliPreset?: TrustPreset;
   readonly #envPreset?: TrustPreset;
   readonly #configPreset?: TrustPreset;
   readonly #config?: PermissionConfig;
   readonly #trustedFolders: TrustedFoldersManager;
-  readonly #workspacePath?: string;
+  readonly #workspacePath?: string | (() => string);
+  readonly #isWorkspaceTrusted?: (path: string) => boolean;
   readonly #confirmYoloCallback?: () => Promise<boolean>;
 
   #yoloConfirmed: boolean = false;
@@ -141,6 +143,7 @@ export class TrustPresetManager {
     this.#config = options.config;
     this.#trustedFolders = options.trustedFolders ?? new TrustedFoldersManager();
     this.#workspacePath = options.workspacePath;
+    this.#isWorkspaceTrusted = options.isWorkspaceTrusted;
     this.#confirmYoloCallback = options.confirmYoloMode;
   }
 
@@ -188,12 +191,16 @@ export class TrustPresetManager {
 
     // Start with base config from preset
     const baseConfig: PermissionConfig = {
-      preset,
       ...this.#config,
+      preset,
     };
 
     // Resolve to full config
     return resolvePermissionConfig(baseConfig);
+  }
+
+  setCliPreset(preset: TrustPreset): void {
+    this.#cliPreset = preset;
   }
 
   /**
@@ -296,7 +303,9 @@ export class TrustPresetManager {
     if (!this.#workspacePath) {
       return false;
     }
-    return this.#trustedFolders.isTrusted(this.#workspacePath);
+    const path =
+      typeof this.#workspacePath === "function" ? this.#workspacePath() : this.#workspacePath;
+    return this.#isWorkspaceTrusted?.(path) ?? this.#trustedFolders.isTrusted(path);
   }
 
   /**
@@ -392,7 +401,7 @@ export class TrustPresetManager {
     }
 
     // Check if workspace is trusted
-    const isWorkspaceTrusted = this.#trustedFolders.isTrusted(this.#workspacePath);
+    const isWorkspaceTrusted = this.isWorkspaceTrusted();
 
     // If workspace is trusted, allow any preset
     if (isWorkspaceTrusted) {
@@ -405,7 +414,7 @@ export class TrustPresetManager {
 
     if (presetIndex > defaultIndex) {
       this.#wasWorkspaceTrustCapped = true;
-      this.#capReason = `Workspace "${this.#workspacePath}" is not in a trusted folder. Trust level capped from "${preset}" to "default".`;
+      this.#capReason = `Workspace is not in a trusted folder. Trust level capped from "${preset}" to "default".`;
 
       return {
         preset: "default",

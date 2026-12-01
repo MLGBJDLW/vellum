@@ -163,6 +163,7 @@ export class McpCommandLoader implements CommandLoader {
   private cachedCommands: McpSlashCommand[] = [];
   private eventUnsubscribe?: () => void;
   private isDisposed = false;
+  private generation = 0;
 
   constructor(options: McpCommandLoaderOptions) {
     this.mcpHub = options.mcpHub;
@@ -192,6 +193,7 @@ export class McpCommandLoader implements CommandLoader {
       return [];
     }
 
+    const generation = ++this.generation;
     const commands: McpSlashCommand[] = [];
     const servers = this.getConnectedServers();
 
@@ -212,8 +214,8 @@ export class McpCommandLoader implements CommandLoader {
       commands.push(...serverCommands);
     }
 
-    this.cachedCommands = commands;
-    return commands;
+    if (generation === this.generation && !this.isDisposed) this.cachedCommands = commands;
+    return this.cachedCommands;
   }
 
   /**
@@ -271,7 +273,7 @@ export class McpCommandLoader implements CommandLoader {
    */
   async reload(): Promise<McpSlashCommand[]> {
     const commands = await this.load();
-    this.notifyCommandsChanged(commands);
+    if (!this.isDisposed) this.notifyCommandsChanged(commands);
     return commands;
   }
 
@@ -280,6 +282,7 @@ export class McpCommandLoader implements CommandLoader {
    */
   dispose(): void {
     this.isDisposed = true;
+    clearTimeout(this.reloadTimeout);
     this.eventUnsubscribe?.();
     this.eventUnsubscribe = undefined;
     this.cachedCommands = [];
@@ -379,7 +382,11 @@ export class McpCommandLoader implements CommandLoader {
    */
   private getConnectedServers(): McpServer[] {
     return this.mcpHub.connections
-      .filter((conn) => conn.server.statusInfo.status === "connected")
+      .filter((conn) => {
+        if (conn.server.statusInfo.status !== "connected") return false;
+        const capabilities = conn.client.getServerCapabilities?.();
+        return !capabilities || !!capabilities.prompts;
+      })
       .map((conn) => conn.server);
   }
 
@@ -402,15 +409,7 @@ export class McpCommandLoader implements CommandLoader {
       }
     };
 
-    // Store unsubscribe function
-    // Note: McpHub uses onEvent callback, not traditional subscribe
-    // We need to check if McpHub supports dynamic event subscription
-    // For now, we'll reload on demand
-    this.eventUnsubscribe = () => {
-      // Cleanup if needed
-    };
-
-    // Store handler reference for manual triggering
+    this.eventUnsubscribe = this.mcpHub.subscribe?.(handleEvent);
     this._eventHandler = handleEvent;
   }
 
@@ -421,20 +420,11 @@ export class McpCommandLoader implements CommandLoader {
   /**
    * Debounced reload to prevent rapid updates.
    */
-  private async debouncedReload(): Promise<void> {
-    if (this.reloadTimeout) {
-      clearTimeout(this.reloadTimeout);
-    }
-
-    return new Promise<void>((resolve) => {
-      this.reloadTimeout = setTimeout(async () => {
-        try {
-          await this.reload();
-        } finally {
-          resolve();
-        }
-      }, 100);
-    });
+  private debouncedReload(): void {
+    clearTimeout(this.reloadTimeout);
+    this.reloadTimeout = setTimeout(() => {
+      void this.reload();
+    }, 100);
   }
 
   /**

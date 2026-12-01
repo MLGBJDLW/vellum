@@ -5,7 +5,6 @@
 import fs from "node:fs/promises";
 import { type FSWatcher, watch } from "chokidar";
 import { CONFIG_WATCH_DEBOUNCE_MS } from "./constants.js";
-import { expandEnvironmentVariables } from "./env-expansion.js";
 import { type McpSettingsConfig, validateMcpSettings } from "./schemas.js";
 
 // ============================================
@@ -136,19 +135,15 @@ export class McpConfigManager {
    */
   async readAndValidate(filePath: string): Promise<ConfigReadResult> {
     try {
-      // Check if file exists
+      let content: string;
       try {
-        await fs.access(filePath);
-      } catch {
-        // File doesn't exist - return empty config (not an error)
-        return {
-          success: true,
-          data: { mcpServers: {} },
-        };
+        content = await fs.readFile(filePath, "utf-8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          return { success: true, data: { mcpServers: {} } };
+        }
+        throw error;
       }
-
-      // Read file contents
-      const content = await fs.readFile(filePath, "utf-8");
 
       // Handle empty file
       if (!content.trim()) {
@@ -162,10 +157,10 @@ export class McpConfigManager {
       let rawConfig: unknown;
       try {
         rawConfig = JSON.parse(content);
-      } catch (parseError) {
+      } catch {
         return {
           success: false,
-          error: `Invalid JSON in ${filePath}: ${parseError instanceof Error ? parseError.message : String(parseError)}`,
+          error: `Invalid JSON in ${filePath}`,
         };
       }
 
@@ -179,13 +174,7 @@ export class McpConfigManager {
         };
       }
 
-      // Expand environment variables in the config
-      const expandedData = expandEnvironmentVariables(validationResult.data);
-
-      return {
-        success: true,
-        data: expandedData as McpSettingsConfig,
-      };
+      return { success: true, data: validationResult.data };
     } catch (error) {
       return {
         success: false,
@@ -354,6 +343,7 @@ export class McpConfigManager {
 
     if (!globalConfig.success) {
       console.error("Failed to read global config:", globalConfig.error);
+      return;
     }
 
     // Read project config if available
@@ -364,14 +354,12 @@ export class McpConfigManager {
         projectConfig = await this.readAndValidate(projectPath);
         if (!projectConfig.success) {
           console.error("Failed to read project config:", projectConfig.error);
+          return;
         }
       }
     }
 
     // Notify handler
-    await this.changeHandler.onConfigReload(
-      globalConfig.success ? (globalConfig.data ?? null) : null,
-      projectConfig.success ? (projectConfig.data ?? null) : null
-    );
+    await this.changeHandler.onConfigReload(globalConfig.data ?? null, projectConfig.data ?? null);
   }
 }

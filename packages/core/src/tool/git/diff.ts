@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { ErrorCode, VellumError } from "../../errors/types.js";
 import { defineTool, fail, ok } from "../../types/tool.js";
-import { createGitOps, truncateOutput, validatePath } from "./utils.js";
+import { createGitOps, resolveGitDirectory, truncateOutput, validatePath } from "./utils.js";
 
 // =============================================================================
 // Schema
@@ -194,7 +194,9 @@ export const gitDiffTool = defineTool({
     input,
     ctx
   ): Promise<ReturnType<typeof ok<GitDiffResult>> | ReturnType<typeof fail>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
 
     // Validate paths if provided
@@ -217,6 +219,7 @@ export const gitDiffTool = defineTool({
 
       // Add commit ref or range
       if (input.ref) {
+        if (input.ref.startsWith("-")) return fail("Expected a commit ref or range");
         args.push(input.ref);
       }
 
@@ -288,7 +291,9 @@ export function createGitDiffTool(gitOpsFactory: typeof createGitOps = createGit
       input,
       ctx
     ): Promise<ReturnType<typeof ok<GitDiffResult>> | ReturnType<typeof fail>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
 
       // Validate paths if provided
@@ -311,6 +316,7 @@ export function createGitDiffTool(gitOpsFactory: typeof createGitOps = createGit
 
         // Add commit ref or range
         if (input.ref) {
+          if (input.ref.startsWith("-")) return fail("Expected a commit ref or range");
           args.push(input.ref);
         }
 

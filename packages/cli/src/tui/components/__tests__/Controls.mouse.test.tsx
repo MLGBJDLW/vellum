@@ -122,4 +122,33 @@ describe("rendered control clicks", () => {
     });
     expect(select).toHaveBeenCalledTimes(1);
   });
+
+  it("scrolls the focused option into a compact selector and preserves its original index", async () => {
+    const select = vi.fn();
+    let screen!: ReturnType<typeof render>;
+    await act(async () => {
+      screen = render(
+        <ThemeProvider>
+          <Box width={36}>
+            <OptionSelector
+              question=""
+              options={["One", "Two", "Three", "Four"]}
+              maxVisible={2}
+              onSelect={select}
+            />
+          </Box>
+        </ThemeProvider>
+      );
+    });
+    expect(screen.lastFrame()).not.toContain("Four");
+    await act(async () => {
+      screen.stdin.write("\x1b[A");
+    });
+    expect(screen.lastFrame()).toContain("▸ [4] Four");
+    expect(screen.lastFrame()).not.toContain("One");
+    await act(async () => {
+      clickLabel(screen, "Four");
+    });
+    expect(select).toHaveBeenCalledExactlyOnceWith("Four", 3);
+  });
 });

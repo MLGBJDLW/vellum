@@ -11,7 +11,13 @@ import { z } from "zod";
 
 import { CONFIG_DEFAULTS } from "../config/defaults.js";
 import { defineTool, fail, ok } from "../types/index.js";
-import { detectShell, executeShell, getSandboxOptions, type ShellResult } from "./utils/index.js";
+import {
+  detectShell,
+  executeShell,
+  getSandboxOptions,
+  type ShellResult,
+  validatePath,
+} from "./utils/index.js";
 
 /** No default deadline; commands remain cancellable. */
 const DEFAULT_TIMEOUT = CONFIG_DEFAULTS.timeouts.shell;
@@ -30,6 +36,10 @@ export const shellParamsSchema = z.object({
     .optional()
     .default(DEFAULT_TIMEOUT)
     .describe("Optional timeout in milliseconds. Default: 0 (no deadline)."),
+  isBackground: z
+    .boolean()
+    .optional()
+    .describe("Run in the background. Manage the returned processId with shell_session."),
   /** Working directory for command execution */
   cwd: z.string().optional().describe("Working directory for command execution"),
 });
@@ -54,6 +64,9 @@ export interface ShellOutput {
   duration: number;
   /** Shell that was used */
   shell: string;
+  pid?: number;
+  processId?: string;
+  isBackground?: boolean;
 }
 
 /**
@@ -109,12 +122,15 @@ export const shellTool = defineTool({
     const { shell } = detectShell();
 
     // Determine working directory
-    const workingDir = input.cwd ?? ctx.workingDir;
+    const directory = validatePath(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid shell working directory");
+    const workingDir = directory.sanitizedPath;
 
     try {
       const sandboxOptions = getSandboxOptions(ctx);
       const result: ShellResult = await executeShell(input.command, {
         sessionId: ctx.sessionId,
+        isBackground: input.isBackground,
         cwd: workingDir,
         timeout: input.timeout,
         abortSignal: ctx.abortSignal,
@@ -130,6 +146,11 @@ export const shellTool = defineTool({
         killed: result.killed,
         duration: result.duration,
         ...(result.truncated && { truncated: true, savedOutputPath: result.savedOutputPath }),
+        ...(result.isBackground && {
+          pid: result.pid,
+          processId: result.processId,
+          isBackground: true,
+        }),
         shell,
       });
     } catch (error) {

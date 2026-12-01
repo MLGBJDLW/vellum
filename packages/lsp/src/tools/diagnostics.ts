@@ -73,7 +73,13 @@ export function createDiagnosticsTool(hub: LspHub) {
           : diagnostics;
         return ok({
           path: filePath,
-          diagnostics: filtered,
+          diagnostics: filtered.map((item) => ({
+            ...item,
+            range: {
+              start: { line: item.range.start.line + 1, character: item.range.start.character + 1 },
+              end: { line: item.range.end.line + 1, character: item.range.end.character + 1 },
+            },
+          })),
           count: filtered.length,
           summary: summarize(filtered),
         });

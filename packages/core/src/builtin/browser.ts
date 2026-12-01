@@ -12,6 +12,7 @@ import { z } from "zod";
 import { CloudMetadataError, PrivateIPError } from "../errors/web.js";
 import { defineTool, fail, ok } from "../types/index.js";
 import type { ToolContext, ToolResult } from "../types/tool.js";
+import { startBrowserProxy } from "./security/browser-proxy.js";
 import { isCloudMetadata, validateUrlWithDNS } from "./security/url-validator.js";
 
 /** Playwright browser instance type (generic for when not installed) */
@@ -117,22 +118,31 @@ async function loadPlaywright(): Promise<PlaywrightModule | null> {
 async function getPage(sessionId: string, playwright: PlaywrightModule): Promise<Page> {
   const existing = pages.get(sessionId);
   if (existing && !existing.isClosed()) return existing;
-  browserPromise ??= playwright.chromium
-    .launch({ headless: true })
-    .then((browser: Browser) => {
+  browserPromise ??= (async () => {
+    const proxy = await startBrowserProxy();
+    try {
+      const browser = await playwright.chromium.launch({
+        headless: true,
+        proxy: { server: proxy.server, bypass: "<-loopback>" },
+        args: ["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+      });
       const current = browserPromise;
       browser.once("disconnected", () => {
+        proxy.close();
         if (browserPromise === current) browserPromise = undefined;
       });
       return browser;
-    })
-    .catch((error: unknown) => {
-      browserPromise = undefined;
+    } catch (error) {
+      proxy.close();
       throw error;
-    });
+    }
+  })().catch((error: unknown) => {
+    browserPromise = undefined;
+    throw error;
+  });
   const browser = await browserPromise;
   if (!browser) throw new Error("Failed to initialize browser");
-  const page = await browser.newPage();
+  const page = await browser.newPage({ serviceWorkers: "block" });
   pages.set(sessionId, page);
   return page;
 }

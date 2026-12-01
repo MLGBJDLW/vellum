@@ -176,9 +176,9 @@ export function createEnterpriseHooks(): EnterpriseHooks {
             eventType: "tool_blocked",
             toolName: tool.toolName,
             serverName: tool.serverName,
+            arguments: tool.arguments,
             metadata: {
               reason: result.reason ?? "Enterprise policy violation",
-              arguments: tool.arguments,
             },
           });
         }
@@ -198,9 +198,9 @@ export function createEnterpriseHooks(): EnterpriseHooks {
           eventType: "tool_call",
           toolName: tool.toolName,
           serverName: tool.serverName,
+          arguments: tool.arguments,
           metadata: {
             durationMs,
-            arguments: tool.arguments,
             resultSummary:
               typeof result === "object" && result !== null
                 ? Object.keys(result).join(", ")

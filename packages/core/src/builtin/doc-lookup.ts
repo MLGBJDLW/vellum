@@ -94,6 +94,8 @@ async function secureFetch(url: string): Promise<Response> {
   }
 
   return fetchWithPool(url, {
+    resolvedIPs: validation.resolvedIPs,
+    redirect: "error",
     headers: {
       "User-Agent": "Vellum-DocLookup/1.0",
       Accept: "application/json",

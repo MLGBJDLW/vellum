@@ -67,15 +67,11 @@ Handles low-level session persistence with JSON storage and optional gzip compre
 class StorageManager {
   static async create(config?: StorageConfig): Promise<StorageManager>
   
-  async saveSession(session: Session): Promise<void>
-  async loadSession(sessionId: string): Promise<Session>
-  async deleteSession(sessionId: string): Promise<void>
-  async listSessions(): Promise<SessionMetadata[]>
-  async sessionExists(sessionId: string): Promise<boolean>
-  async getSessionMetadata(sessionId: string): Promise<SessionMetadata>
-  
-  getStorageDir(): string
-  getSessionPath(sessionId: string): string
+  async save(session: Session): Promise<void>
+  async load(sessionId: string): Promise<Session>
+  async delete(sessionId: string): Promise<boolean>
+  async exists(sessionId: string): Promise<boolean>
+  async getIndex(): Promise<Map<string, SessionMetadata>>
 }
 ```
 
@@ -84,65 +80,66 @@ class StorageManager {
 ```typescript
 interface StorageConfig {
   /** Storage directory (default: OS-specific) */
-  storageDir?: string;
-  /** Enable gzip compression (default: false) */
-  compress?: boolean;
+  basePath?: string;
+  /** Enable gzip compression (default: true) */
+  compressionEnabled?: boolean;
 }
 ```
 
 **Default paths:**
 
-- **Linux/macOS:** `~/.local/share/vellum/sessions`
-- **Windows:** `%LOCALAPPDATA%\vellum\sessions`
+- **Linux:** `~/.local/share/vellum/sessions`
+- **macOS:** `~/Library/Application Support/vellum/sessions`
+- **Windows:** `%APPDATA%\vellum\sessions`
 
 ### Usage Examples
 
 #### Basic Operations
 
 ```typescript
-import { StorageManager } from "@vellum/core/session";
+import { StorageManager } from "@vellum/core";
 
 // Create with defaults
 const storage = await StorageManager.create();
 
 // Create with custom path
 const customStorage = await StorageManager.create({
-  storageDir: "/path/to/sessions",
-  compress: true
+  basePath: "/path/to/sessions",
+  compressionEnabled: true
 });
 
 // Save session
-await storage.saveSession(session);
+await storage.save(session);
 
 // Load session
-const session = await storage.loadSession("session-123");
+const session = await storage.load("session-123");
 
 // Check existence
-if (await storage.sessionExists("session-123")) {
+if (await storage.exists("session-123")) {
   // Session exists
 }
 
 // Get metadata only (faster than loading full session)
-const metadata = await storage.getSessionMetadata("session-123");
-console.log(metadata.title, metadata.createdAt);
+const metadata = (await storage.getIndex()).get("session-123");
+if (metadata) console.log(metadata.title, metadata.createdAt);
 
 // List all sessions
-const sessions = await storage.listSessions();
+const sessions = (await storage.getIndex()).values();
 for (const meta of sessions) {
   console.log(`${meta.id}: ${meta.title}`);
 }
 
 // Delete session
-await storage.deleteSession("session-123");
+await storage.delete("session-123");
 ```
 
 #### Error Handling
 
 ```typescript
-import { StorageError, StorageErrorType } from "@vellum/core/session";
+import { StorageError, StorageErrorType } from "@vellum/core";
 
 try {
-  await storage.loadSession("missing-session");
+  await storage.load("missing-session");
 } catch (err) {
   if (err instanceof StorageError) {
     switch (err.type) {
@@ -215,7 +212,7 @@ interface PersistenceConfig {
 #### Complete Lifecycle
 
 ```typescript
-import { StorageManager, PersistenceManager } from "@vellum/core/session";
+import { StorageManager, PersistenceManager } from "@vellum/core";
 
 // Setup
 const storage = await StorageManager.create();
@@ -344,7 +341,7 @@ interface SearchOptions {
 #### Basic Search
 
 ```typescript
-import { SearchService } from "@vellum/core/session";
+import { SearchService } from "@vellum/core";
 
 const searchService = new SearchService(storage);
 
@@ -460,7 +457,7 @@ interface ExportOptions {
 ### Export to Markdown
 
 ```typescript
-import { ExportService } from "@vellum/core/session";
+import { ExportService } from "@vellum/core";
 
 const exportService = new ExportService();
 
@@ -636,7 +633,7 @@ interface DiffResult {
 #### Initialize Shadow Repository
 
 ```typescript
-import { Snapshot } from "@vellum/core/session";
+import { Snapshot } from "@vellum/core";
 
 // Initialize once per project (creates .vellum/.git-shadow/)
 const result = await Snapshot.init("/path/to/project");
@@ -754,10 +751,10 @@ import {
   PersistenceManager, 
   SearchService,
   ExportService 
-} from "@vellum/core/session";
+} from "@vellum/core";
 
 // 1. Setup
-const storage = await StorageManager.create({ compress: true });
+const storage = await StorageManager.create({ compressionEnabled: true });
 const persistence = new PersistenceManager(storage);
 const searchService = new SearchService(storage);
 await searchService.initialize();
@@ -794,7 +791,7 @@ await persistence.closeSession();
 
 ```typescript
 // List available sessions
-const sessions = await storage.listSessions();
+const sessions = (await storage.getIndex()).values();
 
 // Find session by title
 const target = sessions.find(s => s.title.includes("Feature X"));
@@ -813,10 +810,10 @@ if (target) {
 
 ```typescript
 const exportService = new ExportService();
-const sessions = await storage.listSessions();
+const sessions = (await storage.getIndex()).values();
 
 for (const meta of sessions) {
-  const session = await storage.loadSession(meta.id);
+  const session = await storage.load(meta.id);
   
   await exportService.exportToFile(
     session,
@@ -831,7 +828,7 @@ console.log(`Exported ${sessions.length} sessions`);
 ### File Tracking with Snapshots
 
 ```typescript
-import { Snapshot } from "@vellum/core/session";
+import { Snapshot } from "@vellum/core";
 
 const projectRoot = "/path/to/project";
 
@@ -924,10 +921,10 @@ This directory is automatically created by `Snapshot.init()`.
 ### Storage Errors
 
 ```typescript
-import { StorageError, StorageErrorType } from "@vellum/core/session";
+import { StorageError, StorageErrorType } from "@vellum/core";
 
 try {
-  await storage.loadSession(sessionId);
+  await storage.load(sessionId);
 } catch (err) {
   if (err instanceof StorageError) {
     switch (err.type) {
@@ -954,7 +951,7 @@ try {
 ### Snapshot Errors
 
 ```typescript
-import { SnapshotError, SnapshotErrorCode } from "@vellum/core/session";
+import { SnapshotError, SnapshotErrorCode } from "@vellum/core";
 
 const result = await Snapshot.create(projectRoot, files);
 
@@ -1009,12 +1006,12 @@ persistence.on('error', (err, session) => {
 ```typescript
 // ❌ Slow: Load full sessions
 for (const id of sessionIds) {
-  const session = await storage.loadSession(id);
+  const session = await storage.load(id);
   console.log(session.metadata.title);
 }
 
 // ✅ Fast: Use metadata-only query
-const allMetadata = await storage.listSessions();
+const allMetadata = await (await storage.getIndex()).values();
 for (const meta of allMetadata) {
   console.log(meta.title);
 }
@@ -1052,14 +1049,14 @@ export {
   StorageError,
   StorageErrorType,
   type StorageConfig 
-} from "@vellum/core/session";
+} from "@vellum/core";
 
 // Persistence
 export {
   PersistenceManager,
   type PersistenceConfig,
   type PersistenceEvents
-} from "@vellum/core/session";
+} from "@vellum/core";
 
 // Search
 export {
@@ -1067,14 +1064,14 @@ export {
   type SearchOptions,
   type SessionSearchResult,
   type SessionSearchHit
-} from "@vellum/core/session";
+} from "@vellum/core";
 
 // Export
 export {
   ExportService,
   type ExportFormat,
   type ExportOptions
-} from "@vellum/core/session";
+} from "@vellum/core";
 
 // Snapshot
 export {
@@ -1083,7 +1080,7 @@ export {
   type DiffResult,
   SnapshotError,
   SnapshotErrorCode
-} from "@vellum/core/session";
+} from "@vellum/core";
 
 // Types
 export {
@@ -1091,7 +1088,7 @@ export {
   type SessionMetadata,
   type SessionMessage,
   type SessionCheckpoint
-} from "@vellum/core/session";
+} from "@vellum/core";
 ```
 
 ---

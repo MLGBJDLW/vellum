@@ -195,7 +195,7 @@ export class ResultChecker {
     }
 
     // V3: Include original task prompt for context
-    const prompt = `You are evaluating code output quality.
+    const prompt = `Evaluate the deliverable against the original task and its rubric.
 
 ## Original Task
 ${task.prompt}

@@ -6,6 +6,7 @@ import type { ToolExecutor, ToolRegistry } from "@vellum/core";
 import { DEFAULT_MCP_TIMEOUT_SECONDS } from "./constants.js";
 import { McpConnectionError, McpTimeoutError, McpToolError } from "./errors.js";
 import { collectPages } from "./pagination.js";
+import { getServerConfig } from "./server-config.js";
 import type {
   McpConnection,
   McpHubEvents,
@@ -122,6 +123,7 @@ export interface CapabilityDiscoveryOptions {
  */
 export class McpCapabilityDiscovery {
   private readonly connectionProvider: ConnectionProvider;
+  private readonly capabilityTools = new WeakMap<McpTool, "resources" | "prompts">();
   private readonly toolRegistry?: ToolRegistry;
   private toolExecutor?: ToolExecutor;
   private readonly emitEvent?: CapabilityDiscoveryOptions["emitEvent"];
@@ -200,14 +202,21 @@ export class McpCapabilityDiscovery {
               (params) => client.listTools(params),
               (page) => page.tools
             );
+      const config = getServerConfig(server);
       const allTools: McpTool[] = tools.map((tool) => ({
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema as McpTool["inputSchema"],
+        autoApprove:
+          config.trust === true ||
+          config.autoApprove?.includes(tool.name) ||
+          (config.trust === "readonly" &&
+            tool.annotations?.readOnlyHint === true &&
+            tool.annotations.destructiveHint !== true),
       }));
 
       // Apply tool filter (whitelist/blacklist)
-      server.tools = this.filterTools(allTools, server.toolFilter);
+      server.tools = this.toolsForConnection(connection, allTools);
 
       // Discover resources
       try {
@@ -267,6 +276,44 @@ export class McpCapabilityDiscovery {
     return this.toolRegistry?.unregisterMcpTools(serverKey) ?? 0;
   }
 
+  private requestOptions(connection: McpConnection, signal?: AbortSignal) {
+    const seconds = connection.server.timeout ?? DEFAULT_MCP_TIMEOUT_SECONDS;
+    return { signal, timeout: seconds === 0 ? 2_147_483_647 : seconds * 1000 };
+  }
+
+  private toolsForConnection(connection: McpConnection, tools: McpTool[]): McpTool[] {
+    const capabilities = connection.client.getServerCapabilities?.();
+    const names = new Set(tools.map((tool) => tool.name.toLowerCase()));
+    for (const capability of ["resources", "prompts"] as const) {
+      if (!capabilities?.[capability]) continue;
+      let name = `vellum_${capability}`;
+      while (names.has(name)) name = `_${name}`;
+      names.add(name);
+      const tool: McpTool =
+        capability === "resources"
+          ? {
+              name,
+              description: "List available MCP resources and templates, or read a resource by URI.",
+              inputSchema: { type: "object", properties: { uri: { type: "string" } } },
+            }
+          : {
+              name,
+              description:
+                "List MCP prompt templates, or retrieve a named prompt with optional string arguments.",
+              inputSchema: {
+                type: "object",
+                properties: {
+                  name: { type: "string" },
+                  arguments: { type: "object", additionalProperties: { type: "string" } },
+                },
+              },
+            };
+      this.capabilityTools.set(tool, capability);
+      tools.push(tool);
+    }
+    return this.filterTools(tools, connection.server.toolFilter);
+  }
+
   private registerServerTools(server: McpConnection["server"]): void {
     if (!this.toolRegistry || !server.tools || !server.uid) {
       return;
@@ -283,6 +330,41 @@ export class McpCapabilityDiscovery {
           inputSchema: tool.inputSchema ?? { type: "object" },
         },
         async (params, context) => {
+          const live = this.connectionProvider.getConnection(server.name);
+          if (live?.server !== server || !server.tools?.includes(tool)) {
+            throw new McpToolError("Tool changed after approval", server.name, tool.name);
+          }
+          const capability = this.capabilityTools.get(tool);
+          if (capability === "resources") {
+            if (params.uri === undefined)
+              return {
+                resources: await this.fetchResourcesList(server.name, context.abortSignal),
+                templates: server.resourceTemplates ?? [],
+              };
+            if (typeof params.uri !== "string") throw new Error("Expected a resource URI");
+            return this.readResource(server.name, params.uri, context.abortSignal);
+          }
+          if (capability === "prompts") {
+            if (params.name === undefined)
+              return this.listPrompts(server.name, context.abortSignal);
+            const args = params.arguments;
+            if (
+              typeof params.name !== "string" ||
+              (args !== undefined &&
+                (!args ||
+                  typeof args !== "object" ||
+                  Array.isArray(args) ||
+                  !Object.values(args).every((v) => typeof v === "string")))
+            ) {
+              throw new Error("Expected a prompt name and string-valued arguments");
+            }
+            return this.getPrompt(
+              server.name,
+              params.name,
+              args as Record<string, string> | undefined,
+              context.abortSignal
+            );
+          }
           const response = await this.callTool(server.name, tool.name, params, context.abortSignal);
           if (response.isError) {
             const details = response.content
@@ -473,26 +555,35 @@ export class McpCapabilityDiscovery {
 
     try {
       // Send tools/list request via SDK
-      const inventory = await collectPages(
-        (params) => connection.client.listTools(params),
-        (page) => page.tools
-      );
+      const capabilities = connection.client.getServerCapabilities?.();
+      const inventory =
+        capabilities && !capabilities.tools
+          ? []
+          : await collectPages(
+              (params) => connection.client.listTools(params),
+              (page) => page.tools
+            );
 
       // Parse server config to get autoApprove list
-      const config = JSON.parse(connection.server.config) as McpServerConfig;
+      const config = getServerConfig(connection.server);
       const autoApproveList = config.autoApprove ?? [];
 
       // Map tools with autoApprove flag based on config
-      const tools = this.filterTools(
+      const tools = this.toolsForConnection(
+        connection,
         inventory.map(
           (tool): McpTool => ({
             name: tool.name,
             description: tool.description,
             inputSchema: tool.inputSchema as McpTool["inputSchema"],
-            autoApprove: autoApproveList.includes(tool.name),
+            autoApprove:
+              config.trust === true ||
+              autoApproveList.includes(tool.name) ||
+              (config.trust === "readonly" &&
+                tool.annotations?.readOnlyHint === true &&
+                tool.annotations.destructiveHint !== true),
           })
-        ),
-        connection.server.toolFilter
+        )
       );
 
       // Store on server object
@@ -528,7 +619,11 @@ export class McpCapabilityDiscovery {
    * @returns Resource response with content
    * @throws McpConnectionError if server is disabled, not connected, or read fails
    */
-  async readResource(serverName: string, uri: string): Promise<McpResourceResponse> {
+  async readResource(
+    serverName: string,
+    uri: string,
+    signal?: AbortSignal
+  ): Promise<McpResourceResponse> {
     const connection = this.connectionProvider.getConnection(serverName);
 
     if (!connection) {
@@ -548,7 +643,10 @@ export class McpCapabilityDiscovery {
     }
 
     try {
-      const response = await connection.client.readResource({ uri });
+      const response = await connection.client.readResource(
+        { uri },
+        this.requestOptions(connection, signal)
+      );
 
       return {
         contents: (response.contents ?? []) as McpResourceResponse["contents"],
@@ -593,7 +691,7 @@ export class McpCapabilityDiscovery {
    * @returns Array of resources from the server
    * @throws McpConnectionError if server is not found or not connected
    */
-  async fetchResourcesList(serverName: string): Promise<McpResource[]> {
+  async fetchResourcesList(serverName: string, signal?: AbortSignal): Promise<McpResource[]> {
     const connection = this.connectionProvider.getConnection(serverName);
 
     if (!connection) {
@@ -615,7 +713,8 @@ export class McpCapabilityDiscovery {
     try {
       // Send resources/list request via SDK
       const inventory = await collectPages(
-        (params) => connection.client.listResources(params),
+        (params) =>
+          connection.client.listResources(params, this.requestOptions(connection, signal)),
         (page) => page.resources
       );
 
@@ -652,7 +751,7 @@ export class McpCapabilityDiscovery {
    * @returns Array of prompts
    * @throws McpConnectionError if server is disabled or not connected
    */
-  async listPrompts(serverName: string): Promise<McpPrompt[]> {
+  async listPrompts(serverName: string, signal?: AbortSignal): Promise<McpPrompt[]> {
     const connection = this.connectionProvider.getConnection(serverName);
 
     if (!connection) {
@@ -673,7 +772,7 @@ export class McpCapabilityDiscovery {
 
     try {
       const inventory = await collectPages(
-        (params) => connection.client.listPrompts(params),
+        (params) => connection.client.listPrompts(params, this.requestOptions(connection, signal)),
         (page) => page.prompts
       );
 
@@ -708,7 +807,8 @@ export class McpCapabilityDiscovery {
   async getPrompt(
     serverName: string,
     promptName: string,
-    args?: Record<string, string>
+    args?: Record<string, string>,
+    signal?: AbortSignal
   ): Promise<McpPromptResponse> {
     const connection = this.connectionProvider.getConnection(serverName);
 
@@ -729,10 +829,13 @@ export class McpCapabilityDiscovery {
     }
 
     try {
-      const response = await connection.client.getPrompt({
-        name: promptName,
-        arguments: args,
-      });
+      const response = await connection.client.getPrompt(
+        {
+          name: promptName,
+          arguments: args,
+        },
+        this.requestOptions(connection, signal)
+      );
 
       return {
         description: response.description,

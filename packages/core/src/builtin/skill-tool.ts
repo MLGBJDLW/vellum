@@ -84,12 +84,15 @@ export function setSkillConfig(config: SkillConfig): void {
  * @param skillName - Name of the skill to check
  * @returns Permission level for the skill
  */
-function checkPermission(skillName: string): SkillPermission {
-  if (!skillConfig?.permissions) {
+function checkPermission(
+  skillName: string,
+  config: SkillConfig | null | undefined
+): SkillPermission {
+  if (!config?.permissions) {
     return "allow"; // Default to allow if no config
   }
 
-  const { rules = [], default: defaultPermission = "allow" } = skillConfig.permissions;
+  const { rules = [], default: defaultPermission = "allow" } = config.permissions;
 
   return checkSkillPermission(skillName, rules, defaultPermission);
 }
@@ -144,7 +147,8 @@ export const skillTool = defineTool<typeof skillParamsSchema, SkillOutput>({
 
     const { name } = input;
 
-    const manager = sharedManager;
+    const manager = ctx.skills ? ctx.skills.manager : sharedManager;
+    const config = ctx.skills ? ctx.skills.config : skillConfig;
     if (!manager) {
       return ok({
         success: false,
@@ -172,7 +176,7 @@ export const skillTool = defineTool<typeof skillParamsSchema, SkillOutput>({
     if (!name) {
       const skills = manager
         .getAllSkills()
-        .filter((skill) => checkPermission(skill.name) !== "deny")
+        .filter((skill) => checkPermission(skill.name, config) !== "deny")
         .sort((a, b) => a.name.localeCompare(b.name));
       return ok({
         success: true,
@@ -183,7 +187,7 @@ export const skillTool = defineTool<typeof skillParamsSchema, SkillOutput>({
     }
 
     // Check permission
-    const permission = checkPermission(name);
+    const permission = checkPermission(name, config);
 
     if (permission === "deny") {
       return ok({
@@ -214,6 +218,7 @@ export const skillTool = defineTool<typeof skillParamsSchema, SkillOutput>({
       });
     }
 
+    ctx.skills?.activate(loaded);
     const output = [
       `# Skill: ${loaded.name}`,
       `**Description:** ${loaded.description}`,

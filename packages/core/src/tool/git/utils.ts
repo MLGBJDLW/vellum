@@ -3,7 +3,7 @@
 // ============================================
 
 import { spawn } from "node:child_process";
-import { normalize, resolve } from "node:path";
+import { validatePath as validateWorkspacePath } from "../../builtin/utils/path-security.js";
 
 import { gitTimeoutError } from "./errors.js";
 import {
@@ -135,8 +135,8 @@ export function createGitOps(cwd: string): {
           const child = spawn("git", args, {
             cwd,
             stdio: ["pipe", "pipe", "pipe"],
-            // Windows-specific: use shell to find git in PATH
-            shell: process.platform === "win32",
+            windowsHide: true,
+            timeout,
           });
 
           let stdout = "";
@@ -189,17 +189,7 @@ export function createGitOps(cwd: string): {
  * @returns true if path is within repo root, false otherwise
  */
 export function validatePath(path: string, repoRoot: string): boolean {
-  // Normalize both paths to handle different separators and resolve ..
-  const normalizedRoot = normalize(resolve(repoRoot));
-  const normalizedPath = normalize(resolve(repoRoot, path));
-
-  // Check if the resolved path starts with the repo root
-  // Add trailing separator to prevent partial matches (e.g., /repo vs /repository)
-  const rootWithSep =
-    normalizedRoot.endsWith("/") || normalizedRoot.endsWith("\\")
-      ? normalizedRoot
-      : `${normalizedRoot}/`;
-
-  // Path is valid if it equals root or starts with root + separator
-  return normalizedPath === normalizedRoot || normalizedPath.startsWith(rootWithSep);
+  return validateWorkspacePath(path, repoRoot).valid;
 }
+
+export { validateWorkspacePath as resolveGitDirectory };

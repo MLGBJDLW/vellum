@@ -1,0 +1,746 @@
+{
+  "trust": {
+    "detected_monorepo": "检测到 Monorepo 工作区",
+    "new_project": "新项目目录",
+    "monorepo_type": "类型",
+    "root_directory": "根目录",
+    "current_directory": "当前目录",
+    "workspaces": "工作区",
+    "prompt_trust": "信任此目录以允许文件访问？",
+    "option_yes": "本次会话信任",
+    "option_no": "拒绝",
+    "option_always": "始终信任",
+    "option_skip": "跳过",
+    "added": "已添加到信任路径",
+    "denied": "访问已拒绝",
+    "skipped": "已跳过",
+    "removed": "已从信任路径移除",
+    "list_empty": "暂无配置的信任路径",
+    "list_title": "信任路径",
+    "blocked_path": "无法信任系统目录"
+  },
+  "status": {
+    "model": "模型",
+    "mode": "模式",
+    "tokens": "令牌",
+    "cost": "费用",
+    "ready": "就绪",
+    "loading": "加载中...",
+    "streaming": "流式输出中...",
+    "waiting": "等待响应...",
+    "error": "错误",
+    "idle": "空闲",
+    "connected": "已连接",
+    "disconnected": "已断开",
+    "session": "会话",
+    "elapsed": "已用时间",
+    "noInfo": "暂无状态信息"
+  },
+  "input": {
+    "placeholder": "输入消息...",
+    "multilinePlaceholder": "输入消息... (Shift+Enter 换行)",
+    "commandHint": "输入 / 打开命令菜单",
+    "emptyMessage": "消息不能为空",
+    "submit": "发送",
+    "cancel": "取消",
+    "clear": "清除",
+    "shell": "本地 Shell 命令 · 按 Esc 返回对话",
+    "followup": "回复追问…",
+    "steer": "补充指令，按 Enter 发送",
+    "messageOrShell": "输入消息、/命令，或按 ~ 进入 Shell",
+    "sandbox": "输入消息或 /命令 · 沙箱已启用",
+    "selectKeys": "↑↓ 选择 · Enter 确认"
+  },
+  "permission": {
+    "title": "需要权限",
+    "description": "以下操作需要您的批准：",
+    "toolName": "工具",
+    "action": "操作",
+    "allow": "允许",
+    "allowOnce": "允许一次",
+    "allowAlways": "始终允许",
+    "deny": "拒绝",
+    "denyAlways": "始终拒绝",
+    "abort": "中止",
+    "details": "详情",
+    "reason": "原因",
+    "path": "路径",
+    "command": "命令",
+    "file": {
+      "read": "读取文件",
+      "write": "写入文件",
+      "delete": "删除文件"
+    },
+    "shell": {
+      "execute": "执行命令"
+    },
+    "mcp": {
+      "connect": "连接 MCP 服务器",
+      "call": "调用 MCP 工具"
+    },
+    "approve": "批准",
+    "reject": "拒绝",
+    "alwaysAllow": "始终允许",
+    "tool": "工具：",
+    "parameters": "参数：",
+    "requestTitle": "工具权限请求"
+  },
+  "vim": {
+    "normal": "普通",
+    "insert": "插入",
+    "visual": "可视",
+    "command": "命令",
+    "replace": "替换",
+    "modeIndicator": "模式: {{mode}}"
+  },
+  "messages": {
+    "thinking": "思考中...",
+    "generating": "生成中...",
+    "user": "你",
+    "assistant": "Vellum",
+    "system": "系统",
+    "tool": "工具",
+    "unknown": "未知",
+    "error": "错误",
+    "empty": "暂无消息",
+    "copied": "已复制到剪贴板",
+    "copyFailed": "复制失败"
+  },
+  "tools": {
+    "executing": "执行中...",
+    "completed": "已完成",
+    "failed": "失败",
+    "pending": "等待批准",
+    "approved": "已批准",
+    "rejected": "已拒绝",
+    "name": "工具",
+    "duration": "耗时",
+    "result": "结果"
+  },
+  "commands": {
+    "help": "显示可用命令",
+    "clear": "清除消息",
+    "exit": "退出应用",
+    "model": "切换模型",
+    "theme": "切换主题",
+    "history": "显示历史",
+    "compact": "切换紧凑模式",
+    "categories": {
+      "system": "系统",
+      "workflow": "工作流",
+      "session": "会话",
+      "navigation": "导航",
+      "tools": "工具",
+      "config": "配置",
+      "auth": "认证",
+      "debug": "调试"
+    },
+    "descriptions": {
+      "agent": "切换或查看代理层级",
+      "l0": "切换至编排层",
+      "l1": "切换至工作流层",
+      "l2": "切换至执行层",
+      "agents": "管理 AGENTS.md 配置",
+      "credentials": "查看凭证状态和存储位置",
+      "auth": "管理供应商凭证",
+      "batch": "按顺序执行多条命令",
+      "commit": "暂存并提交更改",
+      "condense": "压缩对话上下文",
+      "config": "管理配置文件",
+      "copy": "复制内容到剪贴板",
+      "clear": "开始新对话并保留原会话",
+      "exit": "退出程序",
+      "help": "查看命令与分类帮助",
+      "cost": "查看当前会话的费用明细",
+      "cost-reset": "重置会话费用统计",
+      "custom-agents": "管理自定义代理",
+      "diff-mode": "查看或更改差异视图",
+      "env": "查看脱敏后的环境变量",
+      "init-prompts": "创建自定义提示词目录",
+      "init": "为项目初始化 AGENTS.md",
+      "install": "安装终端集成",
+      "uninstall": "卸载终端集成",
+      "language": "查看或切换显示语言",
+      "lsp": "管理语言服务器",
+      "mcp": "管理 MCP 服务器与工具",
+      "memory": "管理项目记忆",
+      "metrics": "查看运行指标",
+      "metrics:reset": "重置运行指标",
+      "migrate-prompts": "迁移旧版提示词",
+      "mode": "查看或切换工作流",
+      "vibe": "切换至快速执行模式",
+      "plan": "切换至先规划后执行模式",
+      "spec": "切换至规范工作流",
+      "orch": "切换至自适应个人助手",
+      "model": "查看或切换模型",
+      "mouse": "管理终端鼠标交互",
+      "open": "打开文件或链接",
+      "checkpoint": "创建会话检查点",
+      "checkpoints": "列出当前会话的检查点",
+      "rollback": "恢复至某个检查点",
+      "save": "立即保存会话",
+      "progress": "查看任务进度",
+      "prompt-validate": "校验提示词文件",
+      "prompt-priority": "管理提示词来源优先级",
+      "role": "查看或切换角色",
+      "coder": "切换至开发角色",
+      "qa": "切换至测试角色",
+      "security": "切换至安全角色",
+      "analyst": "切换至分析角色",
+      "architect": "切换至架构设计角色",
+      "writer": "切换至写作角色",
+      "orchestrator": "切换至编排角色",
+      "sandbox": "查看沙箱执行策略",
+      "archive": "归档已保存的会话",
+      "export": "将会话导出为文件",
+      "session": "管理已保存和已归档的会话",
+      "resume": "恢复之前的会话",
+      "search": "按关键字搜索历史会话",
+      "settings": "查看或更改应用设置",
+      "shell-init": "初始化终端集成",
+      "spec-workflow": "管理规范工作流",
+      "status": "查看系统状态",
+      "theme": "查看或切换主题",
+      "think": "设置推理强度及显示选项",
+      "tool-mode": "选择工具调用模式",
+      "trust": "信任指定路径",
+      "untrust": "取消信任指定路径",
+      "trusted": "列出受信任路径",
+      "usage": "查看令牌用量和费用明细",
+      "vim": "切换 Vim 输入模式",
+      "workflow": "列出或执行自定义工作流",
+      "permissions": "选择工具审批策略",
+      "tutorial": "运行交互式教程",
+      "onboard": "打开设置向导",
+      "upgrade": "检查或安装更新",
+      "new": "开始新对话",
+      "undo": "撤销上次操作",
+      "search-mode": "选择搜索模式",
+      "web-search": "配置网页搜索"
+    }
+  },
+  "errors": {
+    "connectionFailed": "连接失败",
+    "timeout": "请求超时",
+    "invalidInput": "无效输入",
+    "unknown": "发生未知错误",
+    "somethingWrong": "出错了",
+    "retryHint": "按 Enter 重试或按 Esc 关闭"
+  },
+  "common": {
+    "yes": "是",
+    "no": "否",
+    "ok": "确定",
+    "confirm": "确认",
+    "retry": "重试",
+    "close": "关闭",
+    "loading": "加载中...",
+    "processing": "处理中..."
+  },
+  "language": {
+    "current": "当前语言: {{name}}",
+    "available": "可用语言:",
+    "switchedTo": "已切换到 {{name}}",
+    "autoDetect": "语言设置为自动检测 ({{locale}})",
+    "invalid": "无效的语言代码: {{code}}",
+    "invalidHint": "可用: {{codes}}",
+    "saved": "语言偏好已保存"
+  },
+  "onboarding": {
+    "selectProvider": "选择您的 AI 提供商：",
+    "providerNav": "使用 ↑/↓ 导航，Enter 选择",
+    "apiKeyRequired": "(需要 API 密钥)",
+    "noApiKeyNeeded": "(本地运行，无需密钥)",
+    "selectMode": "您的个人助理：",
+    "modeNav": "使用 ↑/↓ 导航，Enter 选择",
+    "modeSwitchHint": "提示：使用 /orch 或 Alt+0 返回个人助理",
+    "welcomeText": "欢迎使用 Vellum。选择供应商后即可开始对话，处理研究、写作、数据分析或编程任务。",
+    "configured": "已配置",
+    "deferred": "稍后使用 /auth 配置",
+    "completeTitle": "设置完成！",
+    "summary": "供应商：{{provider}} · 模式：{{mode}} · 凭证：{{credential}}",
+    "nextStep": "描述任务即可开始。使用 /model 切换模型，使用 /permissions 选择审批策略。",
+    "progress": "第 {{index}} 步，共 {{total}} 步：",
+    "keyFor": "输入 {{provider}} 的 API 密钥。",
+    "keyHint": "按 Enter 使用已保存的密钥，按 Backspace 返回，或输入 skip 稍后配置",
+    "continue": "Enter 继续",
+    "start": "按 Enter 开始使用 Vellum！",
+    "cancel": "Esc 取消",
+    "back": "Backspace 返回",
+    "steps": {
+      "welcome": "欢迎",
+      "provider-select": "供应商",
+      "credential-setup": "凭证",
+      "mode-select": "模式",
+      "complete": "完成"
+    }
+  },
+  "providers": {
+    "anthropic": {
+      "name": "Anthropic",
+      "description": "Claude 推理、写作与工具模型",
+      "shortcut": "[A]"
+    },
+    "openai": {
+      "name": "OpenAI",
+      "description": "GPT 个人助理模型",
+      "shortcut": "[O]"
+    },
+    "google": {
+      "name": "Google AI",
+      "description": "Google Gemini 多模态模型",
+      "shortcut": "[G]"
+    },
+    "mistral": {
+      "name": "Mistral AI",
+      "description": "开源权重模型",
+      "shortcut": "[M]"
+    },
+    "groq": {
+      "name": "Groq",
+      "description": "超快推理",
+      "shortcut": "[R]"
+    },
+    "openrouter": {
+      "name": "OpenRouter",
+      "description": "多提供商网关",
+      "shortcut": "[X]"
+    },
+    "deepseek": {
+      "name": "DeepSeek",
+      "description": "DeepSeek 推理与对话",
+      "shortcut": "[D]"
+    },
+    "qwen": {
+      "name": "Qwen",
+      "description": "阿里巴巴 Qwen 模型",
+      "shortcut": "[Q]"
+    },
+    "moonshot": {
+      "name": "Moonshot",
+      "description": "Kimi 模型",
+      "shortcut": "[S]"
+    },
+    "ollama": {
+      "name": "Ollama",
+      "description": "本地模型",
+      "shortcut": "[L]"
+    },
+    "xai": {
+      "name": "xAI",
+      "description": "Grok 模型",
+      "shortcut": "[X]"
+    },
+    "lmstudio": {
+      "name": "LM Studio",
+      "description": "本地模型服务",
+      "shortcut": "[L]"
+    },
+    "zhipu": {
+      "name": "智谱",
+      "description": "GLM 模型",
+      "shortcut": "[Z]"
+    },
+    "yi": {
+      "name": "零一万物",
+      "description": "Yi 模型",
+      "shortcut": "[Y]"
+    },
+    "baichuan": {
+      "name": "百川",
+      "description": "百川模型",
+      "shortcut": "[B]"
+    },
+    "doubao": {
+      "name": "豆包",
+      "description": "字节跳动火山方舟模型",
+      "shortcut": "[D]"
+    },
+    "minimax": {
+      "name": "MiniMax",
+      "description": "MiniMax 模型",
+      "shortcut": "[M]"
+    }
+  },
+  "update": {
+    "available": "发现新版本",
+    "current": "当前版本 ",
+    "latest": "最新版本：",
+    "upgradeHint": "点击版本或输入 /upgrade 升级",
+    "dismissHint": "关闭",
+    "dismissInstructions": "点击关闭",
+    "availableVersion": "发现 v{{version}}",
+    "upToDate": "v{{version}} · 已是最新版本",
+    "restart": "已安装 v{{version}} · 请重启 Vellum",
+    "unavailable": "v{{version}} · 检查更新失败 · 输入 /upgrade 重试",
+    "confirm": "将 Vellum 从 v{{current}} 更新至 v{{version}}？",
+    "action": "更新",
+    "checking": "正在检查更新…",
+    "installing": "正在安装 Vellum v{{version}}…",
+    "cancelled": "安装已取消。输入 /upgrade 可重新检查。",
+    "failed": "更新失败。",
+    "description": "检查并安装 Vellum 新版本"
+  },
+  "todo": {
+    "title": "任务",
+    "empty": "暂无进行中的任务",
+    "emptyHint": "让 Vellum 规划或整理一项任务。",
+    "filter": "筛选：",
+    "filterHint": "Tab 切换筛选",
+    "keybindings": "↑/↓ 选择 · Enter 查看",
+    "created": "创建：",
+    "completed": "完成：",
+    "noMatch": "暂无 {{filter}} 任务",
+    "changeFilter": "按 Tab 切换筛选"
+  },
+  "memory": {
+    "title": "记忆",
+    "empty": "暂无记忆",
+    "emptyHint": "助手学习时记忆将显示在这里",
+    "created": "创建时间：",
+    "updated": "更新时间：",
+    "tags": "标签：",
+    "importance": "重要性：",
+    "keybindings": "j/k: 导航 • Enter: 选择 • g/G: 顶部/底部",
+    "entry": "条",
+    "entries": "条"
+  },
+  "modelSelector": {
+    "title": "选择模型：",
+    "current": "当前：",
+    "keybindings": "↑↓ 导航 • Enter 选择 • Esc 关闭"
+  },
+  "modeSelector": {
+    "title": "选择模式：",
+    "current": "(当前)",
+    "keybindings": "↑↓ 导航 • Enter 选择 • 1-4 切换模式"
+  },
+  "session": {
+    "closeHint": "按 Esc 或 q 关闭",
+    "selectHint": "Enter 选择",
+    "closeKey": "Esc/q 关闭"
+  },
+  "thinking": {
+    "expandHint": "(按 Enter 展开)",
+    "collapseHint": "(按 Enter 折叠)",
+    "label": "思考中..."
+  },
+  "splash": {
+    "initializing": "初始化中...",
+    "banner": "AI 驱动的编程助手"
+  },
+  "help": {
+    "closeHint": "按 Esc、? 或 q 关闭"
+  },
+  "approval": {
+    "empty": "无待处理的审批",
+    "pending": "待处理审批：",
+    "approveAll": "全部允许",
+    "rejectAll": "全部拒绝",
+    "navigate": "导航",
+    "approve": "允许",
+    "reject": "拒绝"
+  },
+  "cost": {
+    "input": "输入：",
+    "output": "输出：",
+    "total": "总计：",
+    "tokens": "令牌",
+    "cacheRead": "缓存读取：",
+    "cacheWrite": "缓存写入：",
+    "reasoning": "推理：",
+    "cost": "费用：",
+    "sessionCost": "会话费用"
+  },
+  "agent": {
+    "progress": "进度",
+    "noTasks": "暂无任务",
+    "taskChain": "任务链"
+  },
+  "backtrack": {
+    "keybindings": "Ctrl+Z: 撤销 • Ctrl+Y: 重做",
+    "selectBranch": "选择分支",
+    "current": "(当前)",
+    "undo": "撤销",
+    "redo": "重做",
+    "fork": "分支",
+    "forks": "分支",
+    "switchBranch": "切换分支",
+    "newBranch": "新建分支"
+  },
+  "tip": {
+    "dismiss": "关闭",
+    "relatedLesson": "相关教程"
+  },
+  "code": {
+    "copy": "复制代码"
+  },
+  "persistence": {
+    "saving": "保存中",
+    "saved": "已保存",
+    "unsaved": "未保存",
+    "saveError": "保存失败",
+    "checkpoint": {
+      "created": "检查点已创建",
+      "createFailed": "创建检查点失败",
+      "title": "检查点",
+      "empty": "暂无检查点"
+    },
+    "rollback": {
+      "confirm": "回滚到检查点？",
+      "warning": "您将丢失 {{count}} 条消息。此操作无法撤销。",
+      "success": "回滚成功",
+      "failed": "回滚失败"
+    }
+  },
+  "subagents": {
+    "title": "子代理",
+    "empty": "委派工作将在这里显示",
+    "queued": "排队中",
+    "running": "工作中",
+    "waiting": "等待中",
+    "completed": "已完成",
+    "failed": "失败",
+    "cancelled": "已取消",
+    "interrupted": "已中断",
+    "turns": "{{count}} 轮",
+    "tokens": "{{count}} 令牌",
+    "keys": "↑/↓ 选择 · Enter 详情",
+    "focus": "[a] 查看",
+    "switch": "[a] 切换"
+  },
+  "turn": {
+    "complete": "本轮已完成",
+    "unanswered": "本轮已停止，未生成最终答复",
+    "stopped": "本轮已停止 · {{reason}}",
+    "reason": {
+      "max_steps": "已达步数上限",
+      "max_tokens": "已达令牌上限",
+      "max_time": "已达时限",
+      "cost_limit": "已达预算上限",
+      "doom_loop": "工具调用重复",
+      "llm_stuck": "模型未能继续推进",
+      "cancelled": "已取消",
+      "error": "发生错误",
+      "content_filter": "内容过滤"
+    }
+  },
+  "sidebar": {
+    "todo": "任务",
+    "memory": "记忆",
+    "tools": "动态",
+    "mcp": "连接",
+    "snapshots": "检查点",
+    "lsp": "代码工具",
+    "help": "帮助",
+    "focusHint": "Alt+B 聚焦 · Alt+K 收起",
+    "activeHint": "Alt+←/→ 切换 · Esc 返回"
+  },
+  "approvalPolicy": {
+    "choose": "选择审批策略（当前：{{policy}}）",
+    "saved": "审批策略已设为 {{policy}}。",
+    "unsaved": "本次会话已更改，未能保存审批偏好。",
+    "capped": "完全自动化需要受信任的工作区。当前生效策略为 auto-edit。",
+    "sug": "更改文件和运行命令前询问",
+    "auto": "允许工作区编辑，运行命令时询问",
+    "request": "按默认规则审批，其他操作询问",
+    "full": "在受信任的工作区自动批准大多数操作",
+    "revoke": "撤销本次会话的授权",
+    "revoked": "已撤销本次会话的授权。",
+    "short": {
+      "sug": "逐项询问",
+      "auto": "允许编辑",
+      "request": "按规则询问",
+      "full": "仅信任目录"
+    }
+  },
+  "settingsPanel": {
+    "categories": {
+      "general": "通用",
+      "model": "模型",
+      "mode": "工作模式",
+      "theme": "主题",
+      "diff": "差异视图",
+      "thinking": "思考"
+    },
+    "working_directory": "工作目录",
+    "debug_mode": "调试模式",
+    "log_level": "日志级别",
+    "alternate_buffer": "备用屏幕缓冲区",
+    "language": "语言",
+    "provider": "供应商",
+    "model": "模型",
+    "max_tokens": "最大令牌数",
+    "temperature": "温度",
+    "coding_mode": "工作模式",
+    "theme": "主题",
+    "vim_mode": "Vim 模式",
+    "diff_view_mode": "差异视图模式",
+    "reasoning_effort": "推理强度",
+    "heading": "设置 · 已保存的偏好",
+    "close": "Esc 关闭",
+    "scope": "变更将保存为下次会话的默认值。",
+    "live": "主题、模式和思考设置也会立即生效。",
+    "confirm": "Enter 确认",
+    "cancel": "Esc 取消",
+    "navigation": "←/→ 切换类别 | ↑/↓ 导航",
+    "edit": "Enter 编辑",
+    "toggle": "空格 切换"
+  },
+  "sessionPicker": {
+    "heading": "选择会话",
+    "empty": "没有可用会话",
+    "closeHint": "按 Esc 或 q 关闭",
+    "navigate": "导航",
+    "select": "选择",
+    "close": "关闭"
+  },
+  "systemPanel": {
+    "title": "状态",
+    "rate": "速率",
+    "snap": "快照",
+    "update": "更新",
+    "waiting": "等待用量数据",
+    "estimated": "压缩后的估算值",
+    "input": "上次请求 · 输入"
+  },
+  "guide": {
+    "basics": {
+      "description": "认识个人助手、对话和常用命令。",
+      "title": "Vellum 使用入门"
+    },
+    "tools": {
+      "description": "查看可用操作，选择合适的权限范围。",
+      "title": "使用工具"
+    },
+    "modes": {
+      "description": "在 orch 中描述目标，由助手安排执行步骤。",
+      "title": "与个人助手协作"
+    },
+    "basics-welcome": {
+      "content": "Vellum 可以帮你研究、写作、分析资料、整理文件和处理代码。输入目标即可从 orch 开始。输入 /tutorial continue 进入下一步。",
+      "title": "欢迎使用 Vellum"
+    },
+    "basics-chat": {
+      "content": "写明资料来源、想得到的结果和约束。例如：请阅读当前目录的会议笔记，按负责人整理行动事项。",
+      "title": "发送任务",
+      "hint": "试着让助手总结一份文档。"
+    },
+    "basics-help": {
+      "content": "输入 /help 可以查看内置命令。输入 /help 后跟命令名可以查看它的用法。",
+      "title": "查找命令",
+      "hint": "输入 /help 并按 Enter。"
+    },
+    "basics-clear": {
+      "content": "使用 /clear 清理当前对话显示，使用 /new 开始新会话。",
+      "title": "整理对话",
+      "hint": "输入 /clear 并按 Enter。"
+    },
+    "basics-mode": {
+      "content": "orch 根据任务选择直接作答、制订计划或委派工作。输入 /mode 查看当前工作模式。",
+      "title": "查看工作模式",
+      "hint": "试试 /mode。"
+    },
+    "basics-complete": {
+      "content": "你已学会提交任务和查找命令。用 /tutorial next 学习工具和权限。",
+      "title": "入门教程已完成"
+    },
+    "tools-intro": {
+      "content": "助手通过工具读取资料、查找文件、编辑内容或运行命令。提交目标后，你可以查看它请求的操作和参数。",
+      "title": "工具是什么"
+    },
+    "tools-list": {
+      "content": "输入 /help tools，查看工具类别下的命令及其用途。",
+      "title": "查看工具相关命令",
+      "hint": "输入 /help tools 并按 Enter。"
+    },
+    "tools-categories": {
+      "content": "文件工具可读取、查找和编辑资料。网络工具可查询网页。工作区连接的 MCP 服务可增加其他能力。",
+      "title": "常见工具",
+      "hint": "说明希望得到的结果，助手会选择可用工具。"
+    },
+    "tools-permissions": {
+      "content": "使用 /permissions 查看和修改审批方式。在审批对话框中核对工具、文件或服务；可以同意一次、在会话内记住选择或拒绝。使用 /permissions revoke 可清除本次会话的授权。",
+      "title": "批准工具操作",
+      "hint": "核对目标路径后再批准。"
+    },
+    "tools-natural": {
+      "content": "例如：读取今日的会议记录，整理决定事项，将草稿写到项目目录的 meeting-summary.md。",
+      "title": "用自己的话描述任务",
+      "hint": "告诉助手输入在哪里、成品应是什么。"
+    },
+    "tools-practice": {
+      "content": "尝试发送「列出工作区中的文档，并按文件类型分组」。检查返回的文件是否符合你的要求。",
+      "title": "练习：列出文件",
+      "hint": "直接输入自然语言任务。"
+    },
+    "tools-complete": {
+      "content": "你可以让助手读取资料、选择审批方式并检查结果。输入 /tutorial next 继续。",
+      "title": "工具教程已完成"
+    },
+    "modes-intro": {
+      "content": "输入研究、写作、分析、整理或编程任务，orch 会根据目标选择直接执行、制订计划或委派。",
+      "title": "从 orch 开始"
+    },
+    "modes-check": {
+      "content": "使用 /mode 查看当前工作模式。也可以手动选择 vibe、plan 或 spec；使用 /orch 返回个人助手。",
+      "title": "查看工作模式"
+    },
+    "modes-verify": {
+      "content": "提供目标、限制和验收方式。助手可在同一任务中检查结果并修正问题，委派的工作也遵守工具权限。",
+      "title": "说明验收条件"
+    },
+    "modes-complete": {
+      "content": "回到 orch 并描述目标。运行过程中可使用 Esc 或 Ctrl+C 中断。",
+      "title": "开始工作"
+    },
+    "tip-shortcuts-help": {
+      "title": "查看帮助",
+      "content": "输入 /help 查看可用命令。"
+    },
+    "tip-shortcuts-clear": {
+      "title": "清理对话显示",
+      "content": "输入 /clear 清理当前对话显示。"
+    },
+    "tip-shortcuts-mode": {
+      "title": "切换工作模式",
+      "content": "使用 /mode 查看工作模式，或输入 /orch 返回个人助手。"
+    },
+    "tip-feature-multiline": {
+      "title": "多行输入",
+      "content": "可以粘贴多行任务说明，按 Enter 提交。"
+    },
+    "tip-feature-history": {
+      "title": "查看输入历史",
+      "content": "用 ↑ 和 ↓ 浏览之前输入的命令。"
+    },
+    "tip-feature-tools": {
+      "title": "工具命令",
+      "content": "使用 /help tools 查看工具相关命令。"
+    },
+    "tip-practice-specific": {
+      "title": "说明预期结果",
+      "content": "告诉助手要使用哪些资料、采用什么格式、如何核对结果。"
+    },
+    "tip-practice-context": {
+      "title": "提供背景资料",
+      "content": "提供相关文件、数据或完整错误信息，方便助手处理任务。"
+    },
+    "tip-practice-review": {
+      "title": "检查改动",
+      "content": "提交前可让助手复查本次改动。"
+    },
+    "tip-error-stack": {
+      "title": "提供完整错误",
+      "content": "调试时可以附上完整的错误信息和堆栈。"
+    },
+    "tip-error-debug-mode": {
+      "title": "定位失败步骤",
+      "content": "说明哪个命令出错，并附上它的输出。"
+    },
+    "tip-perf-focus": {
+      "title": "长任务",
+      "content": "给出目标和验收条件。orch 可以按需拆分工作并汇总结果。"
+    }
+  }
+}

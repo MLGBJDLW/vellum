@@ -4,7 +4,7 @@
 
 import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
-import { fetchWithPool } from "@vellum/shared";
+import { fetchWithPool, redactDataUrls } from "@vellum/shared";
 import {
   type AuditDestination,
   type FullEnterpriseConfig,
@@ -154,7 +154,11 @@ export class AuditLogger {
       delete fullEvent.result;
     }
 
-    const line = `${JSON.stringify(fullEvent)}\n`;
+    const line = `${JSON.stringify(fullEvent, (key, value) => {
+      if (typeof value !== "string") return value;
+      if ((key === "data" || key === "blob") && value.length > 256) return "[binary data omitted]";
+      return redactDataUrls(value);
+    })}\n`;
 
     // Write to all destinations
     await Promise.all([

@@ -5,6 +5,7 @@
 import { DEFAULT_MCP_TIMEOUT_SECONDS } from "./constants.js";
 import type { McpServerLifecycle } from "./McpServerLifecycle.js";
 import type { McpServerRegistry } from "./McpServerRegistry.js";
+import { getServerConfig, setServerConfig } from "./server-config.js";
 import type { McpConnection, McpServerConfig, McpStdioConfig } from "./types.js";
 
 // ============================================
@@ -172,12 +173,12 @@ export class McpIncrementalUpdater {
       const newConfig = newServers[name];
       if (!connection || !newConfig) continue;
 
-      const oldConfig = JSON.parse(connection.server.config) as McpServerConfig;
+      const oldConfig = getServerConfig(connection.server);
       if (this.configsRequireRestart(oldConfig, newConfig)) {
         toRestart.push(name);
       } else {
         // Update in place
-        connection.server.config = JSON.stringify(newConfig);
+        setServerConfig(connection.server, newConfig);
         connection.server.disabled = newConfig.disabled;
         connection.server.timeout = newConfig.timeout ?? DEFAULT_MCP_TIMEOUT_SECONDS;
       }
@@ -197,6 +198,15 @@ export class McpIncrementalUpdater {
   configsRequireRestart(oldConfig: McpServerConfig, newConfig: McpServerConfig): boolean {
     const oldType = oldConfig.type ?? "stdio";
     const newType = newConfig.type ?? "stdio";
+
+    // Rebind tools when their approval policy or visibility changes.
+    if (
+      oldConfig.trust !== newConfig.trust ||
+      !this.valuesEqual(oldConfig.autoApprove, newConfig.autoApprove) ||
+      !this.valuesEqual(oldConfig.includeTools, newConfig.includeTools) ||
+      !this.valuesEqual(oldConfig.excludeTools, newConfig.excludeTools)
+    )
+      return true;
 
     // Type or disabled change always requires restart
     if (oldType !== newType || oldConfig.disabled !== newConfig.disabled) {

@@ -515,6 +515,57 @@ describe("Orchestrator worker runtime", () => {
     );
   });
 
+  it("serializes writers across orchestrators while a reader can still finish", async () => {
+    const first = createRuntime().orchestrator;
+    const second = createRuntime().orchestrator;
+    const third = createRuntime().orchestrator;
+    let release!: () => void;
+    const hold = new Promise<void>((done) => {
+      release = done;
+    });
+    vi.mocked(LLM.stream)
+      .mockReturnValueOnce(
+        (async function* () {
+          await hold;
+          yield* finalStream("First edit");
+        })()
+      )
+      .mockReturnValueOnce(finalStream("Read"))
+      .mockReturnValueOnce(finalStream("Second edit"));
+    const writer = first.executeTask("First edit", 2, { targetAgent: "coder" });
+    await vi.waitFor(() => expect(LLM.stream).toHaveBeenCalledTimes(1));
+    const queued = second.executeTask("Second edit", 2, { targetAgent: "writer" });
+    try {
+      expect(
+        (await third.executeTask("Inspect", 2, { targetAgent: "researcher" })).overallStatus
+      ).toBe("success");
+      expect(LLM.stream).toHaveBeenCalledTimes(2);
+    } finally {
+      release();
+    }
+    expect((await writer).overallStatus).toBe("success");
+    expect((await queued).overallStatus).toBe("success");
+    expect(LLM.stream).toHaveBeenCalledTimes(3);
+  });
+
+  it("delivers a parent correction before the worker's first request and unsubscribes", async () => {
+    const { orchestrator } = createRuntime();
+    const unsubscribe = vi.fn();
+    vi.mocked(LLM.stream).mockReturnValueOnce(finalStream("Updated report"));
+    const result = await orchestrator.executeTask("Prepare report", 2, {
+      targetAgent: "researcher",
+      subscribeSteering: (forward) => {
+        forward(createUserMessage([SessionParts.text("Use the revised dates")]));
+        return unsubscribe;
+      },
+    });
+    expect(result.overallStatus).toBe("success");
+    expect(JSON.stringify(vi.mocked(LLM.stream).mock.calls[0]?.[0].messages)).toContain(
+      "Use the revised dates"
+    );
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
   it("keeps concurrent delegation results isolated", async () => {
     const { orchestrator } = createRuntime();
     vi.mocked(LLM.stream).mockImplementation(({ messages }) =>

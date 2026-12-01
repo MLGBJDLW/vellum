@@ -7,25 +7,25 @@
  * @module builtin/save-memory
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { z } from "zod";
+import { TrustManager } from "../config/trust-manager.js";
+import { memoryName as KEY_PATTERN, memoryKey } from "../memory/legacy.js";
+import { ProjectMemoryService } from "../memory/service.js";
 import { defineTool, fail, ok } from "../types/index.js";
-import { validatePath } from "./utils/index.js";
-
-/** Base path for memory storage relative to working directory */
-const MEMORY_BASE_PATH = ".vellum/memory";
 
 /** Default namespace for memories */
 const DEFAULT_NAMESPACE = "default";
-
-/** Pattern for valid memory keys (alphanumeric and dashes) */
-const KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9]$|^[a-zA-Z0-9]$/;
 
 /**
  * Schema for save_memory tool parameters
  */
 export const saveMemoryParamsSchema = z.object({
+  scope: z
+    .enum(["project", "personal"])
+    .optional()
+    .describe(
+      "Defaults to project. Personal preferences can be shared across trusted workspaces with user approval."
+    ),
   /** Memory key (alphanumeric and dashes only) */
   key: z
     .string()
@@ -84,19 +84,6 @@ export interface SaveMemoryOutput {
 }
 
 /**
- * Load existing memory entry if it exists
- */
-async function loadExistingMemory(filePath: string): Promise<SavedMemoryEntry | null> {
-  try {
-    const { readFile } = await import("node:fs/promises");
-    const content = await readFile(filePath, { encoding: "utf-8" });
-    return JSON.parse(content) as SavedMemoryEntry;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Save memory tool implementation
  *
  * Persists a key-value pair to .vellum/memory/{namespace}/{key}.json.
@@ -125,7 +112,7 @@ async function loadExistingMemory(filePath: string): Promise<SavedMemoryEntry | 
 export const saveMemoryTool = defineTool({
   name: "save_memory",
   description:
-    "Save a key-value pair to persistent memory. Memories are stored in .vellum/memory/{namespace}/{key}.json. Use namespaces to organize different types of memories.",
+    "Save a persistent project note or an explicitly approved personal preference. Use namespaces to organize notes.",
   parameters: saveMemoryParamsSchema,
   kind: "write",
   category: "memory",
@@ -138,47 +125,29 @@ export const saveMemoryTool = defineTool({
 
     const { key, value, namespace = DEFAULT_NAMESPACE } = input;
 
-    // Build file path
-    const memoryDir = join(ctx.workingDir, MEMORY_BASE_PATH, namespace);
-    const memoryFilePath = join(memoryDir, `${key}.json`);
-
-    const checked = validatePath(memoryFilePath, ctx.workingDir);
-    if (!checked.valid) return fail(checked.error ?? "Invalid memory path");
-
-    // Check permission for write operation
-    const hasPermission = await ctx.checkPermission("write", memoryFilePath);
-    if (!hasPermission) {
-      return fail(`Permission denied: cannot save memory to ${memoryFilePath}`);
-    }
+    const file = ProjectMemoryService.pathFor(ctx.workingDir, input.scope);
+    if (
+      input.scope === "personal" &&
+      (!TrustManager.getInstance().isTrusted(ctx.workingDir) ||
+        !(await ctx.approvePersonalMemory?.("save", { key, namespace, value })))
+    )
+      return fail("Personal memory requires approval in a trusted workspace");
+    if (!(await ctx.checkPermission("write", file)))
+      return fail("Permission denied: cannot save memory");
 
     try {
-      // Check if memory already exists
-      const existing = await loadExistingMemory(memoryFilePath);
-      const now = new Date().toISOString();
-
-      const memoryEntry: SavedMemoryEntry = {
-        value,
-        storedAt: existing?.storedAt || now,
-        updatedAt: now,
-        namespace,
-        key,
-      };
-
-      // Create directory if needed
-      await mkdir(memoryDir, { recursive: true });
-
-      // Write memory file
-      await writeFile(memoryFilePath, JSON.stringify(memoryEntry, null, 2), {
-        encoding: "utf-8",
-      });
-
-      const created = existing === null;
-
+      const service = new ProjectMemoryService(input.scope);
+      await service.initialize(ctx.workingDir);
+      const created = await service.upsertEntry(
+        memoryKey(namespace, key),
+        input.scope === "personal" ? "preference" : "context",
+        value
+      );
       return ok({
         message: created
           ? `Saved new memory '${key}' in namespace '${namespace}'`
           : `Updated memory '${key}' in namespace '${namespace}'`,
-        path: memoryFilePath,
+        path: file,
         key,
         namespace,
         created,

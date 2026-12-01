@@ -13,6 +13,41 @@ import { createToolRegistry } from "../../tool/registry.js";
 import { LLM } from "../llm.js";
 
 describe("LLM.stream error classification", () => {
+  it("aborts a silent SDK connection and returns a retryable idle timeout", async () => {
+    const server = createServer(async (request, response) => {
+      for await (const _ of request) {
+        /* consume request */
+      }
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.flushHeaders();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const provider = new DeepSeekProvider();
+      await provider.initialize({
+        apiKey: "fixture-only",
+        baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+      });
+      LLM.initialize({ get: async () => provider } as unknown as ProviderRegistry);
+      const events = [];
+      for await (const event of LLM.stream({
+        providerType: "deepseek",
+        model: "deepseek-flash",
+        messages: [{ role: "user", content: "Hello" }],
+        timeoutMs: 150,
+      }))
+        events.push(event);
+      expect(events.at(-1)).toMatchObject({
+        type: "error",
+        retryable: true,
+        code: ErrorCode.TIMEOUT.toString(),
+      });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it.each([
     { code: ErrorCode.INVALID_ARGUMENT, category: "api_error", retryable: false },
     {
@@ -60,7 +95,7 @@ describe("LLM.stream error classification", () => {
       response.end(
         JSON.stringify({
           error: {
-            message: "Invalid schema for function 'bash': expected number",
+            message: "Invalid schema for function 'bash': data:image/png;base64,aW5saW5l",
             type: "invalid_request_error",
           },
         })
@@ -96,6 +131,7 @@ describe("LLM.stream error classification", () => {
           message: expect.stringContaining("Invalid schema for function 'bash'"),
         }),
       ]);
+      expect(JSON.stringify(events)).not.toContain("aW5saW5l");
       expect(requestCount).toBe(1);
     } finally {
       server.closeAllConnections();

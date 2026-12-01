@@ -8,6 +8,7 @@
  * @module @vellum/shared/http
  */
 
+import { isIP } from "node:net";
 import {
   Agent,
   type Agent as AgentType,
@@ -123,6 +124,8 @@ export interface FetchWithPoolOptions extends Omit<UndiciRequestInit, "dispatche
    * If not provided, uses `defaultHttpPool`.
    */
   pool?: AgentType;
+  /** Approved addresses for this one origin. Redirects require a fresh validation. */
+  resolvedIPs?: readonly string[];
 }
 
 /**
@@ -158,7 +161,43 @@ export async function fetchWithPool(
   url: string | URL,
   options: FetchWithPoolOptions = {}
 ): Promise<Response> {
-  const { pool, ...fetchOptions } = options;
+  const { pool, resolvedIPs, ...fetchOptions } = options;
+  if (resolvedIPs) {
+    const addresses = resolvedIPs.map((address) => ({ address, family: isIP(address) }));
+    if (!addresses.length || addresses.some(({ family }) => family === 0)) {
+      throw new Error("No valid addresses for HTTP connection");
+    }
+    const origin = new URL(url);
+    const literal = origin.hostname.replace(/^\[|\]$/g, "");
+    if (isIP(literal) && !resolvedIPs.includes(literal)) throw new Error("Address mismatch");
+    const pinned = new Agent({
+      connect: {
+        lookup(host, options, callback) {
+          const candidates = addresses.filter(
+            ({ family }) => !options.family || family === options.family
+          );
+          const first = candidates[0];
+          if (host !== origin.hostname || !first) {
+            callback(new Error("No validated address for host"), "", 0);
+          } else if (options.all) {
+            callback(null, candidates);
+          } else {
+            callback(null, first.address, first.family);
+          }
+        },
+      },
+    });
+    try {
+      return (await undiciFetch(url, {
+        ...fetchOptions,
+        redirect: fetchOptions.redirect === "error" ? "error" : "manual",
+        dispatcher: pinned,
+      })) as Response;
+    } finally {
+      // Graceful close waits for the caller to consume or cancel the response body.
+      void pinned.close().catch(() => {});
+    }
+  }
   const dispatcher = pool ?? defaultHttpPool;
 
   // Use undici's fetch with the dispatcher

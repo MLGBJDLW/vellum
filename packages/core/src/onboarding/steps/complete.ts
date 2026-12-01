@@ -100,7 +100,7 @@ export function createCompleteStep(): CompleteStepHandler {
       const steps: string[] = [];
 
       // Add credential setup reminder if needed
-      if (!summary.credentialsConfigured) {
+      if (PROVIDER_INFO[summary.provider].requiresApiKey && !summary.credentialsConfigured) {
         steps.push(
           `!  Credentials not configured - run 'vellum credentials add ${summary.provider}'`
         );
@@ -139,7 +139,11 @@ export function formatCompletionMessage(summary: OnboardingSummary): string {
   const providerInfo = PROVIDER_INFO[summary.provider];
   const modeInfo = MODE_INFO[summary.mode];
 
-  const credStatus = summary.credentialsConfigured ? "✅ Configured" : "!  Not configured";
+  const credStatus = !providerInfo.requiresApiKey
+    ? "Not required"
+    : summary.credentialsConfigured
+      ? "✅ Configured"
+      : "!  Not configured";
   const providerIcon = providerInfo?.icon ?? "🤖";
   const providerName = providerInfo?.name ?? summary.provider;
   const modeIcon = modeInfo?.icon ?? "⚡";

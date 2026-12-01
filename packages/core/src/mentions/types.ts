@@ -18,6 +18,7 @@ import type { Mention, MentionType } from "@vellum/shared";
 export interface MentionExpansion {
   /** The original mention that was expanded */
   readonly mention: Mention;
+  readonly image?: import("../session/message.js").SessionImagePart;
   /** The expanded content (file contents, diff, etc.) */
   readonly content: string;
   /** Whether expansion was successful */
@@ -105,6 +106,7 @@ export const DEFAULT_EXPANSION_OPTIONS: Required<MentionExpansionOptions> = {
  * Context for mention expansion (working directory, etc).
  */
 export interface MentionExpansionContext {
+  readonly signal?: AbortSignal;
   /** Current working directory for resolving relative paths */
   readonly cwd: string;
   /** Git repository root (if in a git repo) */
@@ -113,6 +115,7 @@ export interface MentionExpansionContext {
   readonly getTerminalOutput?: () => Promise<string>;
   /** LSP diagnostics getter (for @problems mentions) */
   readonly getProblems?: () => Promise<string>;
+  readonly readMcpResource?: (server: string, reference: string) => Promise<string>;
   /** Codebase search function (for @codebase mentions) */
   readonly searchCodebase?: (query: string) => Promise<string>;
 }

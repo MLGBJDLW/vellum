@@ -371,9 +371,25 @@ function partToContentPart(part: SessionMessagePart): ContentPart | undefined {
         mimeType: part.mimeType,
       };
 
-    // Reasoning and file parts are not directly convertible to provider format
+    case "file": {
+      const mime = (part.mimeType ?? /^data:([^;,]+)/i.exec(part.url)?.[1])?.toLowerCase();
+      const attached = /^https?:\/\//i.test(part.url) || /^data:[^;,]+;base64,/i.test(part.url);
+      if (attached && mime === "application/pdf") {
+        return { type: "document", source: part.url, mimeType: mime, filename: part.filename };
+      }
+      if (
+        attached &&
+        (mime === "image/png" ||
+          mime === "image/jpeg" ||
+          mime === "image/webp" ||
+          mime === "image/gif")
+      ) {
+        return { type: "image", source: part.url, mimeType: mime };
+      }
+      const label = part.filename ?? (part.url.startsWith("data:") ? (mime ?? "file") : part.url);
+      return { type: "text", text: `[File attachment: ${label}]` };
+    }
     case "reasoning":
-    case "file":
       return undefined;
   }
 }

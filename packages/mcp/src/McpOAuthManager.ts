@@ -11,15 +11,21 @@
  */
 
 import crypto from "node:crypto";
-import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import {
+  auth,
+  discoverOAuthServerInfo,
+  type OAuthClientProvider,
+  type OAuthDiscoveryState,
+  refreshAuthorization,
+  selectResourceURL,
+} from "@modelcontextprotocol/sdk/client/auth.js";
 import type {
-  OAuthClientInformation,
-  OAuthClientInformationFull,
+  OAuthClientInformationMixed,
   OAuthClientMetadata,
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { OAuthCallbackServer } from "./cli/OAuthCallbackServer.js";
 import { DEFAULT_OAUTH_PORT, OAUTH_TIMEOUT_MS } from "./constants.js";
-import { DynamicClientRegistration } from "./oauth/DynamicClientRegistration.js";
 
 // ============================================
 // Types
@@ -72,6 +78,8 @@ export interface OAuthStoredCredential {
     scopes?: string[];
     /** Token type (usually 'Bearer') */
     tokenType?: string;
+    clientInfo?: OAuthClientInformationMixed;
+    issuer?: string;
   };
 }
 
@@ -92,6 +100,8 @@ export interface OAuthCredentialInput {
     refreshToken?: string;
     scopes?: string[];
     tokenType?: string;
+    clientInfo?: OAuthClientInformationMixed;
+    issuer?: string;
   };
 }
 
@@ -146,7 +156,7 @@ interface ProviderData {
   /** Server URL */
   serverUrl: string;
   /** Client information (from dynamic registration) */
-  clientInfo?: OAuthClientInformationFull;
+  clientInfo?: OAuthClientInformationMixed;
   /** PKCE code verifier */
   codeVerifier?: string;
   /** OAuth state parameter */
@@ -196,6 +206,16 @@ export class VellumOAuthClientProvider implements OAuthClientProvider {
   private readonly providerData: ProviderData;
   /** Expected token issuer (set from OAuth authorization server metadata) */
   private expectedIssuer?: string;
+  private discovery?: OAuthDiscoveryState;
+
+  saveDiscoveryState(state: OAuthDiscoveryState): void {
+    this.discovery = state;
+    this.expectedIssuer = state.authorizationServerMetadata?.issuer;
+  }
+
+  discoveryState(): OAuthDiscoveryState | undefined {
+    return this.discovery;
+  }
 
   constructor(
     serverName: string,
@@ -255,19 +275,18 @@ export class VellumOAuthClientProvider implements OAuthClientProvider {
   /**
    * Get stored client information (from dynamic registration).
    */
-  async clientInformation(): Promise<OAuthClientInformation | undefined> {
-    return this.providerData.clientInfo
-      ? {
-          client_id: this.providerData.clientInfo.client_id,
-          client_secret: this.providerData.clientInfo.client_secret,
-        }
-      : undefined;
+  async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
+    if (!this.providerData.clientInfo && this.credentialManager) {
+      const stored = await this.credentialManager.resolve(this.getCredentialKey());
+      this.providerData.clientInfo = stored?.metadata?.clientInfo;
+    }
+    return this.providerData.clientInfo;
   }
 
   /**
    * Save client information from dynamic registration.
    */
-  async saveClientInformation(clientInfo: OAuthClientInformationFull): Promise<void> {
+  async saveClientInformation(clientInfo: OAuthClientInformationMixed): Promise<void> {
     this.providerData.clientInfo = clientInfo;
   }
 
@@ -291,11 +310,6 @@ export class VellumOAuthClientProvider implements OAuthClientProvider {
     // Check if token is a JWT (has 3 dot-separated parts)
     const parts = token.split(".");
     if (parts.length !== 3) {
-      // Opaque token - cannot validate claims, warn and allow
-      console.warn(
-        `[OAuth] Token for ${this.serverName} is opaque (non-JWT). ` +
-          "Claim validation skipped. Consider using JWT tokens for enhanced security."
-      );
       return { valid: true };
     }
 
@@ -327,13 +341,13 @@ export class VellumOAuthClientProvider implements OAuthClientProvider {
       }
 
       // Validate audience (aud) claim if present
-      if (payload.aud && this.providerData.clientInfo?.client_id) {
-        const clientId = this.providerData.clientInfo.client_id;
+      const resource = this.discovery?.resourceMetadata?.resource;
+      if (payload.aud && resource) {
         const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-        if (!audiences.includes(clientId)) {
+        if (!audiences.includes(resource)) {
           return {
             valid: false,
-            reason: `Token audience does not include client ID "${clientId}". Audiences: ${audiences.join(", ")}`,
+            reason: "Token audience does not match the MCP resource",
           };
         }
       }
@@ -351,12 +365,7 @@ export class VellumOAuthClientProvider implements OAuthClientProvider {
       }
 
       return { valid: true };
-    } catch (error) {
-      // Failed to parse JWT - treat as opaque token
-      console.warn(
-        `[OAuth] Failed to parse token claims for ${this.serverName}: ${error instanceof Error ? error.message : "unknown error"}. ` +
-          "Treating as opaque token."
-      );
+    } catch {
       return { valid: true };
     }
   }
@@ -397,6 +406,7 @@ export class VellumOAuthClientProvider implements OAuthClientProvider {
       : undefined;
 
     return {
+      issuer: credential.metadata?.issuer,
       access_token: credential.value,
       token_type: credential.metadata?.tokenType ?? "Bearer",
       refresh_token: credential.metadata?.refreshToken,
@@ -425,6 +435,8 @@ export class VellumOAuthClientProvider implements OAuthClientProvider {
         value: tokens.access_token,
         expiresAt,
         metadata: {
+          issuer: tokens.issuer,
+          clientInfo: this.providerData.clientInfo,
           refreshToken: tokens.refresh_token,
           scopes: tokens.scope?.split(" ").filter(Boolean),
           tokenType: tokens.token_type,
@@ -559,6 +571,8 @@ export class McpOAuthManager {
   private readonly refreshTimers: Map<string, OAuthRefreshTimer> = new Map();
   private readonly credentialManager?: OAuthCredentialManager;
   private readonly config: McpOAuthManagerConfig;
+  private readonly lifetime = new AbortController();
+  private authorizing = false;
   private readonly createRefreshTimer?: () => OAuthRefreshTimer;
 
   /**
@@ -607,17 +621,6 @@ export class McpOAuthManager {
       this.credentialManager
     );
 
-    // Discover OAuth metadata and set expected issuer for token validation
-    try {
-      const dcr = new DynamicClientRegistration();
-      const metadata = await dcr.discoverMetadata(serverUrl);
-      if (metadata.issuer) {
-        provider.setExpectedIssuer(metadata.issuer);
-      }
-    } catch {
-      // Continue without issuer validation (opaque tokens or discovery failure)
-    }
-
     this.providers.set(key, provider);
     return provider;
   }
@@ -658,6 +661,49 @@ export class McpOAuthManager {
     }
 
     return pendingUrl;
+  }
+
+  /** Complete the SDK challenge via a loopback callback after explicit user action. */
+  async authorize(
+    serverName: string,
+    serverUrl: string,
+    open: (url: string) => Promise<void>,
+    stillConnected: () => boolean
+  ): Promise<void> {
+    if (this.authorizing) throw new Error("Another MCP authorization is in progress");
+    const provider = this.getProvider(serverName, serverUrl);
+    if (!provider || !stillConnected()) throw new Error("MCP connection changed");
+    this.authorizing = true;
+    const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(OAUTH_TIMEOUT_MS)]);
+    const fetchFn: typeof fetch = (input, init) => {
+      if (!stillConnected()) throw new Error("MCP connection changed");
+      return fetch(input, { ...init, signal });
+    };
+    try {
+      // A connection can have been waiting for the user longer than the state lifetime.
+      if ((await auth(provider, { serverUrl, fetchFn })) === "AUTHORIZED") return;
+      const url = await this.initiateOAuth(serverName, serverUrl);
+      const state = provider.getOAuthState();
+      if (!state) throw new Error("The MCP server has no pending authorization");
+      const listener = new OAuthCallbackServer({ port: this.config.oauthCallbackPort });
+      const result = await listener.waitForCallback({
+        expectedState: state,
+        signal,
+        onListening: () => open(url),
+      });
+      if (!stillConnected() || !result.state || !provider.validateAndClearState(result.state)) {
+        throw new Error("MCP authorization expired or the connection changed");
+      }
+      if (
+        (await auth(provider, { serverUrl, authorizationCode: result.code, fetchFn })) !==
+        "AUTHORIZED"
+      ) {
+        throw new Error("The MCP server did not authorize the client");
+      }
+    } finally {
+      this.authorizing = false;
+      provider.clearOAuthState();
+    }
   }
 
   /**
@@ -719,10 +765,36 @@ export class McpOAuthManager {
       // Create and start new timer
       const timer = this.createRefreshTimer();
       timer.start(expiresAt, async () => {
-        // Refresh callback - would need to implement actual refresh logic
-        // This is a placeholder that returns null to indicate refresh not supported
-        // In production, this would call the OAuth server's token endpoint
-        return null;
+        const token = await provider.tokens();
+        const identity = await provider.clientInformation();
+        if (!token?.refresh_token || !identity) return null;
+        const signal = AbortSignal.any([
+          this.lifetime.signal,
+          AbortSignal.timeout(OAUTH_TIMEOUT_MS),
+        ]);
+        const fetchFn: typeof fetch = (input, init) => fetch(input, { ...init, signal });
+        const info =
+          provider.discoveryState() ?? (await discoverOAuthServerInfo(serverUrl, { fetchFn }));
+        const issuer = info.authorizationServerMetadata?.issuer ?? info.authorizationServerUrl;
+        if (
+          (identity.issuer && identity.issuer !== issuer) ||
+          (token.issuer && token.issuer !== issuer)
+        )
+          return null;
+        const resource = await selectResourceURL(serverUrl, provider, info.resourceMetadata);
+        const refreshed = await refreshAuthorization(info.authorizationServerUrl, {
+          clientInformation: identity,
+          metadata: info.authorizationServerMetadata,
+          resource: resource && info.resourceMetadata?.resource,
+          refreshToken: token.refresh_token,
+          fetchFn,
+        });
+        await provider.saveTokens({
+          ...refreshed,
+          issuer,
+          refresh_token: refreshed.refresh_token ?? token.refresh_token,
+        });
+        return refreshed.expires_in ? new Date(Date.now() + refreshed.expires_in * 1000) : null;
       });
 
       this.refreshTimers.set(key, timer);
@@ -796,6 +868,7 @@ export class McpOAuthManager {
    * Dispose all resources.
    */
   dispose(): void {
+    this.lifetime.abort();
     // Stop all refresh timers
     for (const timer of this.refreshTimers.values()) {
       timer.stop();

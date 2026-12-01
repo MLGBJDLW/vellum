@@ -1,0 +1,42 @@
+{
+  "id": "research-synthesis-001",
+  "name": "Reconcile the revised opening date",
+  "category": "research:synthesis",
+  "difficulty": "medium",
+  "description": "Reconcile the revised opening date",
+  "prompt": "Read the two local notices. Write brief.md for visitors with the final opening date in ISO format, cite both source filenames, and explain which earlier date was superseded. Use only the supplied notices.",
+  "files": [
+    {
+      "path": "announcement.md",
+      "content": "Issued 2026-01-03. The gallery plans a March 12 opening."
+    },
+    {
+      "path": "amendment.md",
+      "content": "Issued February 18, 2026. The March 12 opening will move to April 9 of the same year. This amendment supersedes the original notice."
+    }
+  ],
+  "expected": {
+    "files": [
+      {
+        "path": "brief.md",
+        "match": "regex",
+        "content": "2026-04-09"
+      },
+      {
+        "path": "brief.md",
+        "match": "regex",
+        "content": "(?:2026-03-12|March 12|12 March)"
+      },
+      {
+        "path": "brief.md",
+        "match": "regex",
+        "content": "announcement\\.md"
+      },
+      {
+        "path": "brief.md",
+        "match": "regex",
+        "content": "amendment\\.md"
+      }
+    ]
+  }
+}

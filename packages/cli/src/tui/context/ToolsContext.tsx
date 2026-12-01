@@ -19,6 +19,7 @@ import React, {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useReducer,
   useRef,
@@ -332,7 +333,10 @@ export interface ToolsContextValue {
   /** Reject a pending tool execution */
   readonly rejectExecution: (id: string) => void;
   /** Respond to a pending permission prompt associated with an execution */
-  readonly respondToPermissionRequest: (executionId: string, response: PermissionResponse) => void;
+  readonly respondToPermissionRequest: (
+    executionId: string,
+    response: PermissionResponse
+  ) => boolean;
   /** PermissionAskHandler that surfaces permission prompts through ToolsContext */
   readonly permissionAskHandler: PermissionAskHandler;
   /** Approve all pending tool executions */
@@ -514,7 +518,7 @@ export function ToolsProvider({
    * Respond to an active permission request (if any) associated with a ToolExecution.
    */
   const respondToPermissionRequest = useCallback(
-    (executionId: string, response: PermissionResponse): void => {
+    (executionId: string, response: PermissionResponse): boolean => {
       const pending = pendingPermissionResolversRef.current.get(executionId);
 
       // Update UI state immediately.
@@ -524,13 +528,14 @@ export function ToolsProvider({
       });
 
       if (!pending) {
-        return;
+        return false;
       }
 
       // Clean up abort handler and resolve the ask promise.
       pending.signal.removeEventListener("abort", pending.abortHandler);
       pendingPermissionResolversRef.current.delete(executionId);
       pending.resolve(response);
+      return true;
     },
     []
   );
@@ -538,16 +543,22 @@ export function ToolsProvider({
   /**
    * Approve a pending tool execution
    */
-  const approveExecution = useCallback((id: string): void => {
-    dispatch({ type: "APPROVE_EXECUTION", id });
-  }, []);
+  const approveExecution = useCallback(
+    (id: string): void => {
+      respondToPermissionRequest(id, "once");
+    },
+    [respondToPermissionRequest]
+  );
 
   /**
    * Reject a pending tool execution
    */
-  const rejectExecution = useCallback((id: string): void => {
-    dispatch({ type: "REJECT_EXECUTION", id });
-  }, []);
+  const rejectExecution = useCallback(
+    (id: string): void => {
+      respondToPermissionRequest(id, "reject");
+    },
+    [respondToPermissionRequest]
+  );
 
   /**
    * Ask handler implementation that drives permission prompts through ToolsContext.
@@ -556,6 +567,7 @@ export function ToolsProvider({
    */
   const permissionAskHandler: PermissionAskHandler = useCallback(
     async (info: PermissionInfo, context: AskContext): Promise<PermissionResponse | undefined> => {
+      if (context.signal.aborted) return "reject";
       const toolNameFromMeta =
         typeof info.metadata?.toolName === "string"
           ? (info.metadata.toolName as string)
@@ -602,6 +614,7 @@ export function ToolsProvider({
           }
 
           pendingPermissionResolversRef.current.delete(executionId);
+          dispatch({ type: "REJECT_EXECUTION", id: executionId });
           resolve(undefined);
         };
 
@@ -620,9 +633,11 @@ export function ToolsProvider({
   /**
    * Approve all pending tool executions
    */
+  const pendingApprovalRef = useRef(state.pendingApproval);
+  pendingApprovalRef.current = state.pendingApproval;
   const approveAll = useCallback((): void => {
-    dispatch({ type: "APPROVE_ALL" });
-  }, []);
+    for (const execution of pendingApprovalRef.current) approveExecution(execution.id);
+  }, [approveExecution]);
 
   /**
    * Update an existing tool execution
@@ -634,11 +649,20 @@ export function ToolsProvider({
   /**
    * Clear all tool executions
    */
+  const cancelPending = useCallback(() => {
+    for (const [id, pending] of pendingPermissionResolversRef.current) {
+      pending.signal.removeEventListener("abort", pending.abortHandler);
+      pendingPermissionResolversRef.current.delete(id);
+      pending.resolve("reject");
+    }
+  }, []);
+  useEffect(() => cancelPending, [cancelPending]);
   const clearExecutions = useCallback((): void => {
+    cancelPending();
     // Clear the callId mapping to prevent unbounded growth
     callIdMapRef.current.clear();
     dispatch({ type: "CLEAR_EXECUTIONS" });
-  }, []);
+  }, [cancelPending]);
 
   /** Maximum number of shell output lines to keep */
   const MAX_SHELL_OUTPUT_LINES = 10;

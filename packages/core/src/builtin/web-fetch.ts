@@ -83,7 +83,8 @@ export interface WebFetchOutput {
 async function fetchWithValidatedRedirects(
   input: WebFetchParams,
   ctx: ToolContext,
-  signal: AbortSignal
+  signal: AbortSignal,
+  resolvedIPs: string[]
 ) {
   let url = input.url;
   let method = input.method ?? "GET";
@@ -97,18 +98,20 @@ async function fetchWithValidatedRedirects(
       body,
       signal,
       redirect: "manual",
+      resolvedIPs,
     });
     const location = response.headers.get("location");
     if (![301, 302, 303, 307, 308].includes(response.status) || !location) return response;
     void response.body?.cancel().catch(() => {});
     if (hop >= 10) throw new Error("Too many HTTP redirects");
     const next = new URL(location, url);
+    const validated = await validateUrlWithDNS(next.href);
     if (
       !["https:", "http:"].includes(next.protocol) ||
       next.username ||
       next.password ||
       isCloudMetadata(next.href).isMetadata ||
-      !(await validateUrlWithDNS(next.href)).valid
+      !validated.valid
     ) {
       throw new UnsafeRedirectError(url, next.href, "destination is unavailable");
     }
@@ -139,6 +142,7 @@ async function fetchWithValidatedRedirects(
     )
       throw new Error("Permission denied for redirect destination");
     url = next.href;
+    resolvedIPs = validated.resolvedIPs;
   }
 }
 
@@ -305,7 +309,12 @@ export const webFetchTool = defineTool({
     const startTime = Date.now();
 
     try {
-      const response = await fetchWithValidatedRedirects(input, ctx, timeoutController.signal);
+      const response = await fetchWithValidatedRedirects(
+        input,
+        ctx,
+        timeoutController.signal,
+        validationResult.resolvedIPs
+      );
 
       // Check content length before reading body
       const sizeError = checkContentLength(response);

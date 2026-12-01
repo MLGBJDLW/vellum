@@ -2,6 +2,20 @@
 
 Vellum ships 15 cloud adapters and two local adapters. The bundled models work as an offline starting point. Use `/model refresh <provider>` for the inventory exposed by a specific account, deployment or local server. A saved custom model ID can address a private deployment.
 
+## December 1 inventory and protocol checks
+
+The offline catalog has 236 records across 17 adapters, including 219 selectable records. The local adapters discover installed weights. The public OpenRouter API returned 472 records, of which 378 passed the chat transport filter. The bundled 53-route shortlist was refreshed from that response. Account-level availability still comes from `/model refresh <provider>`. [OpenRouter inventory](https://openrouter.ai/api/v1/models) · [Ollama inventory](https://docs.ollama.com/api/tags) · [LM Studio inventory](https://lmstudio.ai/docs/developer/rest/list)
+
+Google now routes Gemini 2.5 Pro to 3.8 Flash and Gemini 2.5 Flash to 3.5 Flash-Lite. Saved selections migrate and use the destination's thinking controls and prices. Gemini 2.5 Flash-Lite remains available. Standard input, output and cache-read prices for Gemini 4 Carbon and Argon are now $4, $20 and $0.20 per million tokens. Direct-provider rates and gateway rates can differ. [Google model lifecycle](https://aistudio.google.com/docs/deprecations) · [Standard API prices](https://aistudio.google.com/docs/pricing)
+
+Mistral deprecated Codestral on November 30. Its saved model and alias remain usable until the announced December 31 retirement. The retired GLM 5.2 aliases now resolve to Mistral's GLM 5.3. [Mistral lifecycle](https://docs.mistral.ai/models#deprecated--retired-models)
+
+The public directories for the remaining cloud adapters were rechecked against the coverage table below. Kimi continues to list the three restricted K2.6/2.7 routes until later in December. DeepSeek lists Flash and V4 Pro. BigModel's GLM-5.4 is still plan-scoped. Enterprise, regional, private and local model access depends on the configured endpoint. Testing used SDKs with fixtures and loopback HTTP. No paid inference or installation of model weights was performed. [Kimi models](https://platform.kimi.ai/docs/models) · [DeepSeek models](https://api-docs.deepseek.com/quick_start/pricing/) · [BigModel directory](https://docs.bigmodel.cn/cn/guide/start/model-overview)
+
+Claude and Gemini now send parallel tool responses together at the provider boundary. Session attachments retain image and PDF data for compatible models. The agent projects a text reference for unsupported media when switching models. The original session retains the attachment. [Pi's Anthropic transport](https://github.com/earendil-works/pi/blob/main/packages/ai/src/api/anthropic-messages.ts) · [Pi's Gemini conversion](https://github.com/earendil-works/pi/blob/main/packages/ai/src/api/google-shared.ts) · [Claude PDF inputs](https://platform.claude.com/docs/en/build-with-claude/pdf-support) · [OpenAI PDF inputs](https://developers.openai.com/api/docs/guides/pdf-files) · [Gemini document processing](https://aistudio.google.com/docs/document-processing)
+
+Set `timeouts.llmStream` or `VELLUM_TIMEOUT_LLM_STREAM` in milliseconds to control the idle timeout between provider events. The default is five minutes. Set it to zero to wait indefinitely. To opt in to sending the conversation to a fallback when the primary route reports a temporary service outage, rate limit or idle timeout, set `VELLUM_FALLBACK_MODEL` to `provider/model-id`. The agent switches before the primary emits content or tools. Subsequent turns, usage and displayed model identity follow the chosen fallback.
+
 ## November 30 follow-up
 
 Vellum's 17 provider adapters were compared with the vendor directories below. The public OpenRouter inventory returned 474 records, including 378 declaring both text output and Chat Completions. The generated offline shortlist contains 53 models. Explicit refresh uses the user's endpoint and permissions. [Public inventory](https://openrouter.ai/api/v1/models)

@@ -126,3 +126,5 @@ export {
 export type { TokenUsage } from "./types/token.js";
 // Re-export common utilities
 export { createId } from "./utils/id.js";
+
+export { redactDataUrls } from "./utils/redact-data-urls.js";

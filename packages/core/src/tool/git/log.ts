@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { ErrorCode, VellumError } from "../../errors/types.js";
 import { defineTool, fail, ok } from "../../types/tool.js";
-import { createGitOps, truncateOutput, validatePath } from "./utils.js";
+import { createGitOps, resolveGitDirectory, truncateOutput, validatePath } from "./utils.js";
 
 // =============================================================================
 // Constants
@@ -155,7 +155,9 @@ export const gitLogTool = defineTool({
     input,
     ctx
   ): Promise<ReturnType<typeof ok<GitLogResult>> | ReturnType<typeof fail>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
 
     // Validate path if provided
@@ -251,7 +253,9 @@ export function createGitLogTool(gitOpsFactory: typeof createGitOps = createGitO
       input,
       ctx
     ): Promise<ReturnType<typeof ok<GitLogResult>> | ReturnType<typeof fail>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
 
       // Validate path if provided

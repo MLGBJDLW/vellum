@@ -106,7 +106,7 @@ export interface ToolFilter {
 export interface McpServer {
   /** Display name for the server */
   name: string;
-  /** JSON-stringified configuration for change detection */
+  /** Display-safe JSON configuration summary */
   config: string;
   /** Current connection status */
   statusInfo: McpServerStatus;

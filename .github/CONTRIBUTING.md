@@ -25,5 +25,5 @@ When making changes that should be released:
 |--------|---------|
 | npm | `npm install -g @butlerw/vellum` |
 | npx | `npx vellum` |
-| pnpm | `pnpm add -g vellum` |
+| pnpm | `pnpm add -g @butlerw/vellum` |
 | Homebrew | `brew install your-org/vellum/vellum` |

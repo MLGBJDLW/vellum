@@ -77,7 +77,7 @@ export interface ContextIntegration {
    * Manage context before API call
    * Returns managed messages and state information
    */
-  beforeApiCall(messages: SessionMessage[]): Promise<ContextManageResult>;
+  beforeApiCall(messages: SessionMessage[], forceCompact?: boolean): Promise<ContextManageResult>;
 
   /**
    * Get messages formatted for API (excludes compressed originals)
@@ -193,12 +193,12 @@ export function contextToSession(
           }
           throw new Error("Unsupported context message block");
         });
-  if (!unchanged && message.reasoningContent)
+  if (!unchanged && !message.isSummary && message.reasoningContent)
     parts.unshift({ type: "reasoning", text: message.reasoningContent });
 
   return {
     id: message.id,
-    role: message.isSummary ? message.role : (original?.role ?? message.role),
+    role: message.isSummary ? "user" : (original?.role ?? message.role),
     parts,
     metadata: {
       createdAt: message.createdAt ?? Date.now(),
@@ -373,7 +373,10 @@ export function createContextIntegration(config: ContextIntegrationConfig): Cont
       currentState = "healthy";
     },
 
-    async beforeApiCall(messages: SessionMessage[]): Promise<ContextManageResult> {
+    async beforeApiCall(
+      messages: SessionMessage[],
+      forceCompact?: boolean
+    ): Promise<ContextManageResult> {
       // If disabled, return messages as-is
       if (!manager) {
         return {
@@ -390,7 +393,7 @@ export function createContextIntegration(config: ContextIntegrationConfig): Cont
         const contextMessages = active.map(convert);
 
         // Run context management
-        const result: AutoManageResult = await manager.manage(contextMessages);
+        const result: AutoManageResult = await manager.manage(contextMessages, forceCompact);
 
         // Update current state
         currentState = result.state;

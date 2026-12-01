@@ -35,7 +35,7 @@ export const bashParamsSchema = z.object({
   isBackground: z
     .boolean()
     .optional()
-    .describe("Run as background process. Returns immediately with PID."),
+    .describe("Run in the background. Manage the returned processId with shell_session."),
 });
 
 /** Inferred type for bash parameters */
@@ -58,6 +58,7 @@ export interface BashOutput {
   duration: number;
   /** Process ID (only set for background processes) */
   pid?: number;
+  processId?: string;
   /** Whether the process is running in background */
   isBackground?: boolean;
 }
@@ -135,6 +136,7 @@ export const bashTool = defineTool({
         duration: result.duration,
         ...(result.truncated && { truncated: true, savedOutputPath: result.savedOutputPath }),
         pid: result.pid,
+        processId: result.processId,
         isBackground: result.isBackground,
       });
     } catch (error) {

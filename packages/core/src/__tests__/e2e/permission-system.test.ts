@@ -36,13 +36,21 @@ describe("Permission System E2E (T042)", { timeout: 60000 }, () => {
     name: string,
     kind: ToolKind = "read"
   ): Tool<
-    z.ZodObject<{ value: z.ZodOptional<z.ZodString>; command: z.ZodOptional<z.ZodString> }>,
+    z.ZodObject<{
+      value: z.ZodOptional<z.ZodString>;
+      path: z.ZodOptional<z.ZodString>;
+      command: z.ZodOptional<z.ZodString>;
+    }>,
     string
   > => ({
     definition: {
       name,
       description: `Mock ${name} tool`,
-      parameters: z.object({ value: z.string().optional(), command: z.string().optional() }),
+      parameters: z.object({
+        value: z.string().optional(),
+        path: z.string().optional(),
+        command: z.string().optional(),
+      }),
       kind,
     },
     execute: async () => ({ success: true, output: `${name} executed` }),
@@ -189,13 +197,21 @@ describe("Permission System E2E (T042)", { timeout: 60000 }, () => {
 
       // First execution - should ask
       askResponses.push("always");
-      const result1 = await cautiousExecutor.execute("write_file", { value: "test1" }, ctx);
+      const result1 = await cautiousExecutor.execute(
+        "write_file",
+        { path: "notes.txt", value: "test1" },
+        ctx
+      );
 
       expect(mockAskHandler).toHaveBeenCalledTimes(1);
       expect(result1.result.success).toBe(true);
 
       // Second execution - should NOT ask (remembered)
-      const result2 = await cautiousExecutor.execute("write_file", { value: "test2" }, ctx);
+      const result2 = await cautiousExecutor.execute(
+        "write_file",
+        { path: "notes.txt", value: "test2" },
+        ctx
+      );
 
       // Ask handler should still be called only once
       expect(mockAskHandler).toHaveBeenCalledTimes(1);
@@ -425,15 +441,15 @@ describe("Permission System E2E (T042)", { timeout: 60000 }, () => {
 
       // First call - should ask
       askResponses.push("always");
-      await sessionExecutor.execute("write_file", { value: "first" }, ctx);
+      await sessionExecutor.execute("write_file", { path: "notes.txt", value: "first" }, ctx);
       expect(mockAskHandler).toHaveBeenCalledTimes(1);
 
       // Second call - should use cached permission
-      await sessionExecutor.execute("write_file", { value: "second" }, ctx);
+      await sessionExecutor.execute("write_file", { path: "notes.txt", value: "second" }, ctx);
       expect(mockAskHandler).toHaveBeenCalledTimes(1); // Still 1, not asked again
 
       // Verify session has the permission
-      const hasPermission = sessionManager.has({ type: "edit" });
+      const hasPermission = sessionManager.has({ type: "edit", pattern: "notes.txt" });
       expect(hasPermission.hasPermission).toBe(true);
     });
 
@@ -453,17 +469,17 @@ describe("Permission System E2E (T042)", { timeout: 60000 }, () => {
 
       // Grant permission
       askResponses.push("always");
-      await sessionExecutor.execute("write_file", {}, ctx);
-      expect(sessionManager.has({ type: "edit" }).hasPermission).toBe(true);
+      await sessionExecutor.execute("write_file", { path: "notes.txt" }, ctx);
+      expect(sessionManager.has({ type: "edit", pattern: "notes.txt" }).hasPermission).toBe(true);
 
       // Clear session
       sessionManager.clear();
 
       // Should need to ask again
-      expect(sessionManager.has({ type: "edit" }).hasPermission).toBe(false);
+      expect(sessionManager.has({ type: "edit", pattern: "notes.txt" }).hasPermission).toBe(false);
 
       askResponses.push("once");
-      await sessionExecutor.execute("write_file", {}, ctx);
+      await sessionExecutor.execute("write_file", { path: "notes.txt" }, ctx);
       expect(mockAskHandler).toHaveBeenCalledTimes(2);
     });
   });

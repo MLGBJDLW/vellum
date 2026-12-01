@@ -330,7 +330,10 @@ describe("McpHub E2E Tests (T051)", () => {
       const firstUri = firstResource.uri;
       const content = await hub.readResource("test-server", firstUri);
       expect(content.contents).toHaveLength(1);
-      expect(mockReadResource).toHaveBeenCalledWith({ uri: firstUri });
+      expect(mockReadResource).toHaveBeenCalledWith(
+        { uri: firstUri },
+        expect.objectContaining({ timeout: expect.any(Number) })
+      );
     });
 
     it("should aggregate resources from multiple servers", async () => {
@@ -379,10 +382,13 @@ describe("McpHub E2E Tests (T051)", () => {
         text: "Test content",
       });
       expect(result.messages).toHaveLength(1);
-      expect(mockGetPrompt).toHaveBeenCalledWith({
-        name: "summarize",
-        arguments: { text: "Test content" },
-      });
+      expect(mockGetPrompt).toHaveBeenCalledWith(
+        {
+          name: "summarize",
+          arguments: { text: "Test content" },
+        },
+        expect.objectContaining({ timeout: expect.any(Number) })
+      );
     });
   });
 

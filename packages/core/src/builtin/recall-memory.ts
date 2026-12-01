@@ -7,26 +7,25 @@
  * @module builtin/recall-memory
  */
 
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { z } from "zod";
+import { TrustManager } from "../config/trust-manager.js";
+import { memoryName as KEY_PATTERN, memoryKey } from "../memory/legacy.js";
+import { ProjectMemoryService } from "../memory/service.js";
 import { defineTool, fail, ok } from "../types/index.js";
-import type { SavedMemoryEntry } from "./save-memory.js";
-import { validatePath } from "./utils/index.js";
-
-/** Base path for memory storage relative to working directory */
-const MEMORY_BASE_PATH = ".vellum/memory";
 
 /** Default namespace for memories */
 const DEFAULT_NAMESPACE = "default";
-
-/** Pattern for valid memory keys (alphanumeric and dashes) */
-const KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9]$|^[a-zA-Z0-9]$/;
 
 /**
  * Schema for recall_memory tool parameters
  */
 export const recallMemoryParamsSchema = z.object({
+  scope: z
+    .enum(["project", "personal"])
+    .optional()
+    .describe(
+      "Defaults to project. Personal preferences can be shared across trusted workspaces with user approval."
+    ),
   /** Memory key to retrieve */
   key: z
     .string()
@@ -103,7 +102,7 @@ export interface RecallMemoryOutput {
 export const recallMemoryTool = defineTool<typeof recallMemoryParamsSchema, RecallMemoryOutput>({
   name: "recall_memory",
   description:
-    "Browse saved memory keys, search keys by substring, or retrieve an exact key. Returns { found: false } if the memory doesn't exist. Memories are stored in .vellum/memory/{namespace}/{key}.json.",
+    "Browse saved memory keys, search keys by substring, or retrieve an exact key. Returns { found: false } if the memory doesn't exist.",
   parameters: recallMemoryParamsSchema,
   kind: "read",
   category: "memory",
@@ -116,20 +115,22 @@ export const recallMemoryTool = defineTool<typeof recallMemoryParamsSchema, Reca
 
     const { key, namespace = DEFAULT_NAMESPACE } = input;
 
-    // Build file path
-    const directory = join(ctx.workingDir, MEMORY_BASE_PATH, namespace);
-    const target = key === undefined ? directory : join(directory, `${key}.json`);
-    const path = validatePath(target, ctx.workingDir);
-    if (!path.valid) return fail(path.error ?? "Invalid memory path");
-    const memoryFilePath = path.sanitizedPath;
-
+    if (
+      input.scope === "personal" &&
+      (!TrustManager.getInstance().isTrusted(ctx.workingDir) ||
+        !(await ctx.approvePersonalMemory?.("recall", { key, namespace, query: input.query })))
+    )
+      return fail("Personal memory requires approval in a trusted workspace");
     try {
+      const service = new ProjectMemoryService(input.scope);
+      await service.initialize(ctx.workingDir);
       if (key === undefined) {
         const query = input.query?.toLowerCase() ?? "";
-        const entries = await readdir(memoryFilePath, { withFileTypes: true });
-        const matched = entries
-          .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-          .map((entry) => entry.name.slice(0, -5))
+        const prefix = namespace === "default" ? "" : namespace + "/";
+        const matched = service
+          .listKeys()
+          .filter((name) => name.startsWith(prefix))
+          .map((name) => name.slice(prefix.length))
           .filter(
             (name) =>
               KEY_PATTERN.test(name) &&
@@ -145,37 +146,23 @@ export const recallMemoryTool = defineTool<typeof recallMemoryParamsSchema, Reca
           ...(matched.length > keys.length && { nextAfter: keys.at(-1) }),
         });
       }
-      // Try to read the memory file
-      const content = await readFile(memoryFilePath, { encoding: "utf-8" });
-      const memoryEntry = JSON.parse(content) as SavedMemoryEntry;
-
-      return ok({
-        found: true,
-        value: memoryEntry.value,
-        storedAt: memoryEntry.storedAt,
-        updatedAt: memoryEntry.updatedAt,
-        key,
-        namespace,
-      });
+      const entry = await service.getEntry(memoryKey(namespace, key));
+      return ok(
+        entry
+          ? {
+              found: true,
+              key,
+              namespace,
+              value: entry.content,
+              storedAt: entry.createdAt.toISOString(),
+              updatedAt: entry.updatedAt.toISOString(),
+            }
+          : { found: false, key, namespace }
+      );
     } catch (error) {
-      // Check if it's a "file not found" error
-      if (error instanceof Error) {
-        const nodeError = error as NodeJS.ErrnoException;
-        if (nodeError.code === "ENOENT") {
-          if (key === undefined) return ok({ found: false, keys: [], namespace });
-          // Memory not found - this is NOT an error, just return found: false
-          return ok({
-            found: false,
-            key,
-            namespace,
-          });
-        }
-
-        // Other errors (permission denied, invalid JSON, etc.)
-        return fail(`Failed to recall memory: ${error.message}`);
-      }
-
-      return fail("Unknown error while recalling memory");
+      return fail(
+        `Failed to recall memory: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   },
 

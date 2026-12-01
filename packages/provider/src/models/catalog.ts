@@ -164,6 +164,8 @@ const RETIRED_MODEL_REPLACEMENTS: Partial<Record<ProviderType, Record<string, st
     "o4-mini-deep-research": "gpt-5.6-sol",
   },
   google: {
+    "gemini-2.5-pro": "gemini-3.8-flash",
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
     "gemini-1.5-pro": "gemini-4-argon",
     "gemini-1.5-flash": "gemini-3.8-flash",
     "gemini-2.0-flash-exp": "gemini-3.8-flash",
@@ -186,6 +188,8 @@ const RETIRED_MODEL_REPLACEMENTS: Partial<Record<ProviderType, Record<string, st
     "gemini-robotics-er-1.6-preview": "gemini-robotics-er-2-preview",
   },
   mistral: {
+    "zai-glm-5-2": "zai-glm-5-3",
+    "glm-5-2": "zai-glm-5-3",
     // Earlier Vellum catalogs accidentally included a redundant family number.
     "ministral-3-14b-2512": "ministral-14b-2512",
     "ministral-3-8b-2512": "ministral-8b-2512",

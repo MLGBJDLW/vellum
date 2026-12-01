@@ -35,6 +35,8 @@ export interface OptionSelectorProps {
   readonly isFocused?: boolean;
   /** Whether to show the default help text footer */
   readonly showHelpText?: boolean;
+  /** Limit visible rows and keep the keyboard focus in view on small screens. */
+  readonly maxVisible?: number;
 }
 
 // =============================================================================
@@ -73,6 +75,7 @@ export function OptionSelector({
   onCancel,
   isFocused = true,
   showHelpText = true,
+  maxVisible,
 }: OptionSelectorProps): React.ReactElement {
   const { theme } = useTheme();
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -140,15 +143,17 @@ export function OptionSelector({
   );
 
   const maxShortcut = Math.min(options.length, 9);
+  const start = maxVisible ? Math.max(0, selectedIndex - maxVisible + 1) : 0;
+  const visible = maxVisible ? options.slice(start, start + maxVisible) : options;
 
   return (
-    <Box flexDirection="column" marginTop={1}>
-      {/* Question */}
-      <Text color={theme.semantic.text.secondary}>↳ {question}</Text>
+    <Box flexDirection="column" marginTop={maxVisible ? 0 : 1}>
+      {question && <Text color={theme.semantic.text.secondary}>↳ {question}</Text>}
 
       {/* Options list */}
-      <Box flexDirection="column" marginTop={1}>
-        {options.map((option, index) => {
+      <Box flexDirection="column" marginTop={maxVisible ? 0 : 1}>
+        {visible.map((option, offset) => {
+          const index = start + offset;
           const isSelected = index === selectedIndex;
           const prefix = isSelected ? "▸" : " ";
           const shortcut = index < 9 ? `${index + 1}` : " ";
@@ -161,7 +166,11 @@ export function OptionSelector({
               height={1}
               enabled={active}
             >
-              <Text color={isSelected ? theme.colors.primary : undefined} bold={isSelected}>
+              <Text
+                color={isSelected ? theme.colors.primary : undefined}
+                bold={isSelected}
+                wrap={maxVisible ? "truncate-end" : "wrap"}
+              >
                 {prefix} [{shortcut}] {option}
               </Text>
             </Clickable>
@@ -175,7 +184,7 @@ export function OptionSelector({
           <Text dimColor>↑↓: Navigate | 1-{maxShortcut}: Quick select | Enter: Confirm</Text>
         </Box>
       )}
-      {onCancel && (
+      {onCancel && !maxVisible && (
         <Box marginTop={showHelpText ? 0 : 1}>
           <Clickable
             id={`option-${selectorId}-skip`}

@@ -1,0 +1,33 @@
+{
+  "id": "analysis-reconcile-001",
+  "name": "Reconcile a settled sales ledger",
+  "category": "analysis:reconcile",
+  "difficulty": "medium",
+  "description": "Reconcile a settled sales ledger",
+  "prompt": "Read ledger.csv and write result.csv with the header region,net_usd and one row per region. Sum settled charges and refunds. Ignore pending transactions.",
+  "files": [
+    {
+      "path": "ledger.csv",
+      "content": "region,status,usd\nNorth,settled,125.50\nSouth,settled,60.00\nNorth,settled,-20.25\nNorth,pending,230.00\nSouth,settled,17.00\nSouth,settled,-2.00\n"
+    }
+  ],
+  "expected": {
+    "files": [
+      {
+        "path": "result.csv",
+        "match": "regex",
+        "content": "(?:^|\\n)region,net_usd\\r?(?:\\n|$)"
+      },
+      {
+        "path": "result.csv",
+        "match": "regex",
+        "content": "(?:^|\\n)North,105\\.25\\r?(?:\\n|$)"
+      },
+      {
+        "path": "result.csv",
+        "match": "regex",
+        "content": "(?:^|\\n)South,75(?:\\.00)?\\r?(?:\\n|$)"
+      }
+    ]
+  }
+}

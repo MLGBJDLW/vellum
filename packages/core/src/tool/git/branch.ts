@@ -13,7 +13,7 @@ import {
   gitDirtyWorkdirError,
 } from "./errors.js";
 import { BranchNameSchema } from "./types.js";
-import { createGitOps } from "./utils.js";
+import { createGitOps, resolveGitDirectory } from "./utils.js";
 
 // =============================================================================
 // Common Types
@@ -256,7 +256,9 @@ export const gitBranchTool = defineTool({
   },
 
   async execute(input, ctx): Promise<ToolResult<GitBranchResult>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
 
     try {
@@ -411,7 +413,9 @@ export const gitCheckoutTool = defineTool({
   },
 
   async execute(input, ctx): Promise<ToolResult<GitCheckoutResult>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
 
     try {
@@ -543,7 +547,9 @@ export const gitMergeTool = defineTool({
   },
 
   async execute(input, ctx): Promise<ToolResult<GitMergeResult>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
 
     try {
@@ -665,7 +671,9 @@ export function createGitBranchTool(gitOpsFactory: typeof createGitOps = createG
     },
 
     async execute(input, ctx): Promise<ToolResult<GitBranchResult>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
 
       try {
@@ -817,7 +825,9 @@ export function createGitCheckoutTool(gitOpsFactory: typeof createGitOps = creat
     },
 
     async execute(input, ctx): Promise<ToolResult<GitCheckoutResult>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
 
       try {
@@ -944,7 +954,9 @@ export function createGitMergeTool(gitOpsFactory: typeof createGitOps = createGi
     },
 
     async execute(input, ctx): Promise<ToolResult<GitMergeResult>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
 
       try {

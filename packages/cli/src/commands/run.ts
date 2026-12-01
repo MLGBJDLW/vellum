@@ -4,6 +4,7 @@ import {
   type ApprovalPolicy,
   BUILTIN_CODING_MODES,
   createDefaultPermissionChecker,
+  createModeManager,
   createToolRegistry,
   LLM,
   policyToTrustPreset,
@@ -148,11 +149,12 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
       parallelToolExecution: "reads",
       sessionId: createId(),
       mode: modeConfig,
+      modeManager: createModeManager({ initialMode: "orch" }),
       toolMode: options.toolMode,
       providerType: options.provider,
       model: options.model,
       cwd: process.cwd(),
-      projectRoot: process.cwd(),
+      projectRoot: workspace.projectRoot,
       interactive: false,
       permissionChecker,
       orchestrator: workspace.orchestrator,
@@ -179,6 +181,10 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
     }
 
     // Listen for assistant text output
+    agentLoop.on("modelFallback", (provider, model) => {
+      console.error(`Provider unavailable. Continuing with ${provider}/${model}.`);
+    });
+
     agentLoop.on("text", (text: string) => {
       if (format === "stream-json")
         process.stdout.write(`${JSON.stringify({ type: "text", text })}\n`);
@@ -189,9 +195,6 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
     agentLoop.on("terminated", (reason) => {
       if (reason !== TerminationReason.NATURAL_STOP && reason !== TerminationReason.TEXT_ONLY)
         stopped = reason;
-    });
-    agentLoop.on("permissionDenied", (_id, tool, reason) => {
-      stopped = `${tool}: ${reason}`;
     });
     agentLoop.on("error", (error) => {
       stopped = error.message;
@@ -205,7 +208,11 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
     if (options.delegation) {
       const delegationId = options.delegation.resumeId ?? `delegate_${createId()}`;
       console.error(`Task ID: ${delegationId}`);
-      agentLoop.on("subagentText", (_id, _agent, text) => process.stdout.write(text));
+      agentLoop.on("subagentText", (id, agent, text) => {
+        if (format === "stream-json")
+          process.stdout.write(`${JSON.stringify({ type: "text", id, agent, text })}\n`);
+        else if (format === "text") process.stdout.write(text);
+      });
       const receipt = await agentLoop.executeDelegation({
         type: "delegate_agent",
         task: prompt,
@@ -213,14 +220,20 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
         ...options.delegation,
       });
       if (!receipt) throw new Error("The worker did not return a delegation receipt.");
-      console.log(`\n${receipt}`);
+      if (format === "text") console.log(`\n${receipt}`);
+      else if (format === "json") output.push(receipt);
+      else
+        process.stdout.write(
+          `${JSON.stringify({ type: "delegation", id: delegationId, receipt })}\n`
+        );
       let succeeded = false;
       try {
         succeeded = JSON.parse(receipt).status === "success";
       } catch {
         // Plain-text failures from the parent are never successful executions.
       }
-      if (!succeeded || stopped) {
+      if (!succeeded) stopped ??= "Delegated task did not complete successfully.";
+      if (stopped) {
         console.error(`Resume saved work with: vellum resume ${delegationId}`);
         process.exitCode = 1;
       }

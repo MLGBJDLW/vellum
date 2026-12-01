@@ -1,3 +1,4 @@
+import { guideText } from "../tui/i18n/tui-namespace.js";
 /**
  * Tutorial Command
  *
@@ -59,8 +60,8 @@ function formatLesson(lesson: Lesson, completed: boolean, inProgress: boolean): 
   const difficulty = formatDifficulty(lesson.difficulty);
   const duration = chalk.dim(`${lesson.estimatedMinutes} min`);
 
-  return `${status} ${icon} ${chalk.bold(lesson.title)} ${difficulty} ${duration}
-     ${chalk.dim(lesson.description)}`;
+  return `${status} ${icon} ${chalk.bold(guideText(lesson.id, "title", lesson.title))} ${difficulty} ${duration}
+     ${chalk.dim(guideText(lesson.id, "description", lesson.description))}`;
 }
 
 /**
@@ -87,9 +88,9 @@ function formatStep(step: TutorialStep, stepIndex: number, totalSteps: number): 
   const lines: string[] = [];
 
   lines.push("");
-  lines.push(`${progress} ${chalk.bold.cyan(step.title)}`);
+  lines.push(`${progress} ${chalk.bold.cyan(guideText(step.id, "title", step.title))}`);
   lines.push("");
-  lines.push(step.content);
+  lines.push(guideText(step.id, "content", step.content));
 
   if (step.command) {
     lines.push("");
@@ -98,12 +99,12 @@ function formatStep(step: TutorialStep, stepIndex: number, totalSteps: number): 
 
   if (step.hint) {
     lines.push("");
-    lines.push(chalk.dim(`${ICONS.hint} ${step.hint}`));
+    lines.push(chalk.dim(`${ICONS.hint} ${guideText(step.id, "hint", step.hint)}`));
   }
 
   if (step.action === "complete") {
     lines.push("");
-    lines.push(chalk.dim("Press Enter to continue..."));
+    lines.push(chalk.dim("Use /tutorial continue to advance."));
   }
 
   return lines.join("\n");
@@ -195,7 +196,7 @@ async function handleStart(lessonId: string): Promise<CommandResult> {
     }
 
     const output = [
-      chalk.bold.green(`🎓 Starting: ${lesson.title}`),
+      chalk.bold.green(`🎓 Starting: ${guideText(lesson.id, "title", lesson.title)}`),
       formatStep(step, 0, lesson.steps.length),
     ].join("\n");
 
@@ -234,7 +235,7 @@ async function handleNext(): Promise<CommandResult> {
   }
 
   const output = [
-    chalk.bold.green(`[Tutorial] Starting: ${lesson.title}`),
+    chalk.bold.green(`[Tutorial] Starting: ${guideText(lesson.id, "title", lesson.title)}`),
     formatStep(step, 0, lesson.steps.length),
   ].join("\n");
 
@@ -269,7 +270,9 @@ async function handleContinue(): Promise<CommandResult> {
 
       return success(
         [
-          chalk.bold.green(`${ICONS.success} Lesson Complete: ${lesson?.title ?? "Unknown"}`),
+          chalk.bold.green(
+            `${ICONS.success} Lesson Complete: ${lesson ? guideText(lesson.id, "title", lesson.title) : "Unknown"}`
+          ),
           "",
           formatStats(stats),
           "",
@@ -310,7 +313,9 @@ async function handleSkip(): Promise<CommandResult> {
 
     return success(
       [
-        chalk.bold.yellow(`${ICONS.skip} Lesson Skipped: ${lesson?.title ?? "Unknown"}`),
+        chalk.bold.yellow(
+          `${ICONS.skip} Lesson Skipped: ${lesson ? guideText(lesson.id, "title", lesson.title) : "Unknown"}`
+        ),
         "",
         formatStats(stats),
         "",
@@ -345,7 +350,7 @@ async function handleStatus(): Promise<CommandResult> {
 
     lines.push(chalk.bold("Current Lesson:"));
     lines.push(
-      `  ${state.currentLesson.icon ?? "📖"} ${state.currentLesson.title} - Step ${stepIndex + 1}/${totalSteps} (${percent}%)`
+      `  ${state.currentLesson.icon ?? "📖"} ${guideText(state.currentLesson.id, "title", state.currentLesson.title)} - Step ${stepIndex + 1}/${totalSteps} (${percent}%)`
     );
   } else {
     lines.push(chalk.dim("No lesson in progress."));
@@ -368,7 +373,11 @@ async function handleReset(lessonId?: string): Promise<CommandResult> {
     }
 
     await system.resetLesson(lessonId);
-    return success(chalk.yellow(`${ICONS.reset} Reset progress for: ${lesson.title}`));
+    return success(
+      chalk.yellow(
+        `${ICONS.reset} Reset progress for: ${guideText(lesson.id, "title", lesson.title)}`
+      )
+    );
   }
 
   await system.resetAll();
@@ -389,12 +398,11 @@ async function handleStop(): Promise<CommandResult> {
   }
 
   const currentLesson = system.getCurrentLesson();
-  const lessonTitle = currentLesson?.title ?? "Unknown";
+  const lessonTitle = currentLesson
+    ? guideText(currentLesson.id, "title", currentLesson.title)
+    : "Unknown";
 
-  // Reset the current lesson to stop it
-  if (currentLesson) {
-    await system.resetLesson(currentLesson.id);
-  }
+  system.stop();
 
   return success(
     chalk.yellow(`[Stop] Stopped lesson: ${lessonTitle}\n\n`) +
@@ -430,7 +438,7 @@ function getHelp(): string {
     "",
     `  ${chalk.cyan("basics")}    Getting Started with Vellum`,
     `  ${chalk.cyan("tools")}     Working with Tools`,
-    `  ${chalk.cyan("modes")}     Mastering Coding Modes`,
+    `  ${chalk.cyan("modes")}     Working with Your Assistant`,
     "",
     chalk.bold("Examples:"),
     "",

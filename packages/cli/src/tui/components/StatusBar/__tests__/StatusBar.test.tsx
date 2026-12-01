@@ -398,8 +398,7 @@ describe("StatusBar", () => {
   describe("Empty State", () => {
     it("should render empty state when no model or tokens", () => {
       const { lastFrame } = renderWithTheme(<StatusBar mode="vibe" />);
-      // Translation key is used in tests
-      expect(lastFrame()).toContain("status.noInfo");
+      expect(lastFrame()).toContain("No status information");
     });
   });
 

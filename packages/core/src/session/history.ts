@@ -570,17 +570,7 @@ export class CommandHistory {
    * @returns The command with sensitive data replaced
    */
   maskSensitiveData(command: string): string {
-    let result = command;
-
-    for (const { pattern, replacement } of SENSITIVE_PATTERNS) {
-      if (typeof replacement === "string") {
-        result = result.replace(pattern, replacement);
-      } else {
-        result = result.replace(pattern, replacement);
-      }
-    }
-
-    return result;
+    return maskHistorySecrets(command);
   }
 
   // ===========================================================================
@@ -613,4 +603,16 @@ export class CommandHistory {
   isLoaded(): boolean {
     return this.loaded;
   }
+}
+
+/** Redact input before it enters any persisted history backend. */
+export function maskHistorySecrets(command: string): string {
+  let masked = command;
+  for (const { pattern, replacement } of SENSITIVE_PATTERNS) {
+    masked =
+      typeof replacement === "string"
+        ? masked.replace(pattern, replacement)
+        : masked.replace(pattern, replacement);
+  }
+  return masked;
 }

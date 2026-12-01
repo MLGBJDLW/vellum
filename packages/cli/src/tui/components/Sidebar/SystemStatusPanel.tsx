@@ -1,3 +1,4 @@
+import { useTUITranslation } from "../../i18n/tui-namespace.js";
 /**
  * System Status Panel Component
  *
@@ -199,6 +200,7 @@ export function SystemStatusPanel({
   rateLimitPercent,
   persistence,
 }: SystemStatusPanelProps): React.JSX.Element {
+  const { t } = useTUITranslation();
   const { theme } = useTheme();
   const { hub, isInitialized, isInitializing, error: mcpError } = useMcp();
   const lsp = useLspOptional();
@@ -303,22 +305,37 @@ export function SystemStatusPanel({
   return (
     <Box flexDirection="column" borderStyle="single" borderColor={borderColor} paddingX={1}>
       <Text color={theme.semantic.text.secondary} bold>
-        Status
+        {t("systemPanel.title")}
       </Text>
       {contextMeter}
       <Text color={labelColor} dimColor wrap="truncate-end">
         {context?.tokens === undefined
-          ? "awaiting usage"
+          ? t("systemPanel.waiting")
           : context.estimated
-            ? "estimated after compaction"
-            : "last request · input"}
+            ? t("systemPanel.estimated")
+            : t("systemPanel.input")}
       </Text>
       <StatusItem label="MCP" value={mcpStatus} color={mcpColor} labelColor={labelColor} />
       <StatusItem label="LSP" value={lspStatus} color={lspColor} labelColor={labelColor} />
-      <StatusItem label="Rate" value={rateStatus} color={rateColor} labelColor={labelColor} />
+      <StatusItem
+        label={t("systemPanel.rate")}
+        value={rateStatus}
+        color={rateColor}
+        labelColor={labelColor}
+      />
       <Box flexDirection="row" gap={1}>
-        <StatusItem label="Snap" value={snapStatus} color={snapColor} labelColor={labelColor} />
-        <StatusItem label="Upd" value={updateStatus} color={updateColor} labelColor={labelColor} />
+        <StatusItem
+          label={t("systemPanel.snap")}
+          value={snapStatus}
+          color={snapColor}
+          labelColor={labelColor}
+        />
+        <StatusItem
+          label={t("systemPanel.update")}
+          value={updateStatus}
+          color={updateColor}
+          labelColor={labelColor}
+        />
       </Box>
       {/* Memory/Persistence status indicator (moved from footer) */}
       {persistence && (

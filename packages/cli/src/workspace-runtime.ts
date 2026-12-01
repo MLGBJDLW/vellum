@@ -1,11 +1,13 @@
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   type AgentFactoryResult,
   type AgentLoopConfig,
   createAgentFactory,
   getToolEventBus,
   PathTrustManager,
+  Snapshot,
   UnifiedToolContainer,
 } from "@vellum/core";
 import { createLspTools, LspHub } from "@vellum/lsp";
@@ -30,6 +32,16 @@ interface WorkspaceResources {
   dispose: () => Promise<void>;
 }
 
+function directoryIdentity(directory: string): string {
+  let absolute = resolve(directory);
+  try {
+    absolute = realpathSync.native(absolute);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+
 /** Owns the CLI services whose configuration and caches belong to one project. */
 export class WorkspaceRuntime {
   private current: WorkspaceResources | null = null;
@@ -50,9 +62,20 @@ export class WorkspaceRuntime {
   ): Promise<PreparedWorkspace & { effectiveRole: string }> {
     if (this.disposed) throw new Error("Workspace runtime has been disposed");
     const previous = this.current;
+    let projectRoot = cwd;
+    const homeIdentity = directoryIdentity(homedir());
+    const start = resolve(cwd);
+    for (let candidate = start; ; candidate = dirname(candidate)) {
+      if (candidate !== start && directoryIdentity(candidate) === homeIdentity) break;
+      if (existsSync(join(candidate, ".git")) || existsSync(join(candidate, ".vellum"))) {
+        projectRoot = candidate;
+        break;
+      }
+      if (dirname(candidate) === candidate) break;
+    }
     const factory = await createAgentFactory({
       cwd,
-      projectRoot: cwd,
+      projectRoot,
       mode: this.options.getMode(),
       role: this.options.getRole(),
     });
@@ -82,18 +105,21 @@ export class WorkspaceRuntime {
         eventBus: getToolEventBus(),
         permissionChecker: this.options.getPermissionChecker?.(),
         executorConfig: {
-          fileDiagnostics: async (path, before, after) =>
-            hub?.diagnosticsAfterWrite(path, before, after),
+          fileDiagnostics: async (path, before, after) => {
+            if (before === undefined)
+              await Snapshot.recordCreated(cwd, path).catch(() => undefined);
+            return hub?.diagnosticsAfterWrite(path, before, after);
+          },
         },
       });
       container.registerBuiltins();
       hub = new LspHub({
         getGlobalConfigPath: async () => join(homedir(), ".vellum", "lsp.json"),
-        getProjectConfigPath: async () => join(cwd, ".vellum", "lsp.json"),
+        getProjectConfigPath: async () => join(projectRoot, ".vellum", "lsp.json"),
         canStartServer: () =>
           !released &&
           (!committed || process.cwd() === cwd) &&
-          PathTrustManager.getInstance().isTrusted(cwd),
+          PathTrustManager.getInstance().isTrusted(projectRoot),
         autoInstall: "never",
         idleTimeoutMs: 300000,
         maxRestartAttempts: 3,
@@ -120,6 +146,7 @@ export class WorkspaceRuntime {
         dispose: disposeResources,
       };
       return {
+        projectRoot,
         effectiveRole: factory.effectiveRole,
         promptBuilder: factory.promptBuilder,
         tools: container.getProviderToolDefinitions(),
