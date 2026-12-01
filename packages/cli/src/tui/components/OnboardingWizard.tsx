@@ -40,6 +40,7 @@ type OnboardingProvider = keyof typeof PROVIDER_INFO;
  * Props for OnboardingWizard component
  */
 export interface OnboardingWizardProps {
+  maxHeight?: number;
   /** Pre-initialized wizard instance */
   wizard?: WizardCore;
   /** Initial step to show */
@@ -434,6 +435,7 @@ function CompleteContent({
  * OnboardingWizard - Interactive setup wizard component
  */
 export function OnboardingWizard({
+  maxHeight,
   wizard: providedWizard,
   initialStep = "welcome",
   onComplete,
@@ -441,6 +443,7 @@ export function OnboardingWizard({
   credentialManager,
 }: OnboardingWizardProps): React.ReactElement {
   const { theme } = useTheme();
+  const spacing = maxHeight !== undefined && maxHeight < 22 ? 0 : 1;
 
   const { t } = useTUITranslation();
   // Initialize wizard
@@ -723,9 +726,9 @@ export function OnboardingWizard({
   };
 
   return (
-    <Box flexDirection="column" padding={1}>
+    <Box flexDirection="column" maxHeight={maxHeight} paddingX={1} paddingY={spacing}>
       {/* Header */}
-      <Box borderStyle="round" borderColor="#DAA520" paddingX={2} marginBottom={1}>
+      <Box borderStyle="round" borderColor="#DAA520" paddingX={2} marginBottom={spacing}>
         <Text bold color="#DAA520">
           ✦ Vellum Setup Wizard
         </Text>
@@ -735,7 +738,7 @@ export function OnboardingWizard({
       <ProgressBar currentStep={state.step} />
 
       {/* Content */}
-      <Box flexDirection="column" marginBottom={1}>
+      <Box flexDirection="column" marginBottom={spacing}>
         {state.isLoading ? (
           <Text color={theme.colors.info}>{t("common.processing")}</Text>
         ) : (
@@ -744,7 +747,13 @@ export function OnboardingWizard({
       </Box>
 
       {/* Footer */}
-      <Box marginTop={1} borderStyle="single" borderColor={theme.colors.muted} paddingX={1} gap={1}>
+      <Box
+        marginTop={spacing}
+        borderStyle="single"
+        borderColor={theme.colors.muted}
+        paddingX={1}
+        gap={1}
+      >
         <Clickable
           id="onboarding-cancel"
           width="auto"

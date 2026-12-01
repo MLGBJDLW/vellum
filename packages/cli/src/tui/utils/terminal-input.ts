@@ -116,7 +116,9 @@ class TerminalInput {
           if (this.pending.length < 3) break;
           length = 3;
         } else {
-          length = second === "\x1b" ? 1 : 2;
+          // Legacy Alt+/ has no binding. Prefer Stop followed by a slash draft,
+          // regardless of read boundaries. CSI-u modified keys remain distinct.
+          length = second === "\x1b" || second === "/" ? 1 : 2;
         }
       } else if (first >= 0x20 && first !== 0x7f) {
         // biome-ignore lint/suspicious/noControlCharactersInRegex: frame control keys separately from text

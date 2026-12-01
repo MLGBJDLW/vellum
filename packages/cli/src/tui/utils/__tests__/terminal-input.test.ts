@@ -17,6 +17,36 @@ function drain(stdin: NodeJS.ReadStream): string[] {
 }
 
 describe("terminal protocol reader", () => {
+  it("delivers Escape before a slash draft while preserving explicit Alt shortcuts", () => {
+    const stdin = stream();
+    const release = subscribeTerminalInput(stdin);
+    stdin.push("\x1b[47;3u");
+    expect(drain(stdin)).toEqual(["\x1b[47;3u"]);
+    stdin.push("\x1bk");
+    expect(drain(stdin)).toEqual(["\x1bk"]);
+    stdin.push("\x1b");
+    expect(drain(stdin)).toEqual([]);
+    stdin.push("/");
+    expect(drain(stdin)).toEqual(["\x1b", "/"]);
+    stdin.push("\x1b/model\r");
+    expect(drain(stdin)).toEqual(["\x1b", "/model", "\r"]);
+    release();
+    stdin.destroy();
+  });
+
+  it("keeps Escape followed by slash inside bracketed paste across read boundaries", () => {
+    const stdin = stream();
+    const onPaste = vi.fn();
+    const release = subscribeTerminalInput(stdin, { onPaste });
+    stdin.push("\x1b[200~before\x1b");
+    expect(drain(stdin)).toEqual([]);
+    stdin.push("/help\x1b[201~");
+    expect(drain(stdin)).toEqual([]);
+    expect(onPaste).toHaveBeenCalledExactlyOnceWith("before\x1b/help");
+    release();
+    stdin.destroy();
+  });
+
   it("keeps a recognized split mouse report out of text on a slow connection", () => {
     vi.useFakeTimers();
     try {

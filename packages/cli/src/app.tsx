@@ -54,7 +54,7 @@ import { createId } from "@vellum/shared";
 import { useApp as useInkApp, useStdout } from "ink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppContentView } from "./app-view.js";
-import { executeTaskCommand } from "./commands/active-run.js";
+import { executeTaskCommand, type TaskSubmission } from "./commands/active-run.js";
 import type { DefaultContextProvider } from "./commands/index.js";
 import {
   agentSlashCommands,
@@ -678,7 +678,7 @@ function AppContent({
   const { messages, addMessage, setMessages, pendingMessage } = useMessages();
   const [turnStatus, setTurnStatus] = useState<string>();
   const [isLoading, setIsLoading] = useState(false);
-  const taskSubmissionRef = useRef<{ finished: Promise<void>; closing: boolean } | null>(null);
+  const taskSubmissionRef = useRef<TaskSubmission | null>(null);
   const [workingDirectory, setWorkingDirectory] = useState(
     () => agentLoopProp?.getWorkingDirectory() ?? process.cwd()
   );
@@ -2654,6 +2654,10 @@ function AppContent({
   );
 
   const contextProviderRef = useRef<DefaultContextProvider | null>(null);
+  // Command events use the current UI state without rebuilding the executor
+  // and re-registering /batch after each render.
+  const commandEventRef = useRef(handleCommandEvent);
+  commandEventRef.current = handleCommandEvent;
 
   //: Create command executor with context provider
   const commandExecutor = useMemo(() => {
@@ -2669,7 +2673,7 @@ function AppContent({
       },
       credentials: credentialManager,
       toolRegistry,
-      emit: handleCommandEvent,
+      emit: (event, data) => commandEventRef.current(event, data),
     });
 
     contextProviderRef.current = contextProvider as DefaultContextProvider;
@@ -2680,7 +2684,6 @@ function AppContent({
     toolRegistry,
     activeSessionId,
     currentProvider,
-    handleCommandEvent,
     workingDirectory,
   ]);
 
@@ -3049,27 +3052,19 @@ function AppContent({
       }
     }
 
-    // ESC - cancel operation only (use Ctrl+C or /exit to quit)
-    if (key.escape) {
-      if (isLoading && cancellationRef.current) {
-        // Cancel running operation
-        cancellationRef.current.cancel("user_escape");
-        setIsLoading(false);
-        addMessage({ role: "assistant", content: "[Operation cancelled]" });
-      }
-      // ESC without operation does nothing - use Ctrl+C or /exit to quit
+    const ctrlC = key.ctrl && !key.shift && !key.meta && inputChar === "c";
+    if ((key.escape || ctrlC) && isLoading && cancellationRef.current) {
+      if (taskSubmissionRef.current) taskSubmissionRef.current.closing = true;
+      cancellationRef.current.cancel(key.escape ? "user_escape" : "user_ctrl_c");
+      setIsLoading(false);
+      addMessage({
+        role: "assistant",
+        content: key.escape ? "[Operation cancelled]" : "[Operation cancelled by Ctrl+C]",
+      });
       return;
     }
 
-    // Ctrl+C - cancel operation when loading; otherwise exit
-    if (key.ctrl && !key.shift && !key.meta && inputChar === "c") {
-      if (isLoading && cancellationRef.current) {
-        cancellationRef.current.cancel("user_ctrl_c");
-        setIsLoading(false);
-        addMessage({ role: "assistant", content: "[Operation cancelled by Ctrl+C]" });
-        return;
-      }
-
+    if (ctrlC) {
       addMessage({ role: "assistant", content: "Goodbye! See you next time." });
       void exitChat();
       return;
@@ -3107,8 +3102,10 @@ function AppContent({
       }
 
       try {
-        const result = await executeTaskCommand(text, !!taskSubmissionRef.current, () =>
-          commandExecutor.execute(text)
+        const result = await executeTaskCommand(
+          text,
+          () => taskSubmissionRef.current,
+          () => commandExecutor.execute(text)
         );
         await handleCommandResult(result);
       } catch (error) {
