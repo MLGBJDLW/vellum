@@ -78,7 +78,7 @@ describe("recallMemoryTool", () => {
       if (result.success) {
         expect(result.output.found).toBe(true);
         expect(result.output.value).toBe("stored-value");
-        expect(result.output.storedAt).toBe("2025-01-01T00:00:00Z");
+        expect(result.output.storedAt).toBe("2025-01-01T00:00:00.000Z");
         expect(result.output.key).toBe("test-key");
         expect(result.output.namespace).toBe("default");
       }
@@ -150,7 +150,7 @@ describe("recallMemoryTool", () => {
 
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.output.updatedAt).toBe("2025-01-02T00:00:00Z");
+        expect(result.output.updatedAt).toBe("2025-01-02T00:00:00.000Z");
       }
     });
   });

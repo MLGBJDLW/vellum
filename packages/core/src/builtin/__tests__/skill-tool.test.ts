@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { TrustManager } from "../../config/trust-manager.js";
 import { SkillManager } from "../../skill/manager.js";
 import type { SkillConfig, SkillLoaded } from "../../skill/types.js";
 import type { ToolContext } from "../../types/tool.js";
@@ -259,6 +260,9 @@ describe("skillTool", () => {
 
     it("refreshes an installed universal skill and preserves its full Markdown and resource path", async () => {
       const cwd = await mkdtemp(join(tmpdir(), "vellum-skill-test-"));
+      const trust = vi
+        .spyOn(TrustManager.prototype, "isTrusted")
+        .mockImplementation((dir) => dir === cwd);
       try {
         const manager = new SkillManager({
           loader: {
@@ -286,6 +290,7 @@ describe("skillTool", () => {
         expect(loaded.success && loaded.output.output).toContain(await realpath(dir));
         expect(loaded.success && loaded.output.output).toContain("Node.js");
       } finally {
+        trust.mockRestore();
         await rm(cwd, { recursive: true, force: true });
       }
     });

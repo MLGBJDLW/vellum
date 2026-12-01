@@ -16,6 +16,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { type SimpleGit, type SimpleGitOptions, simpleGit } from "simple-git";
 import { getNoGpgFlags, getSanitizedEnv, SNAPSHOT_GIT_ENV_KEYS } from "../git/safety.js";
+import { ProtectedFilesManager } from "../permission/protected-files.js";
 import type { Result } from "../types/result.js";
 import { Err, Ok } from "../types/result.js";
 
@@ -121,7 +122,10 @@ function createShadowGit(workingDir: string, shadowPath: string): SimpleGit {
   const gpgFlags = getNoGpgFlags();
 
   // Build config object from flags
-  const config: string[] = [];
+  const config: string[] = [
+    "core.hooksPath=" + (process.platform === "win32" ? "NUL" : "/dev/null"),
+    "core.fsmonitor=false",
+  ];
   for (let i = 0; i < gpgFlags.length; i += 2) {
     const flag = gpgFlags[i];
     const value = gpgFlags[i + 1];
@@ -181,6 +185,23 @@ function isValidHash(hash: string): boolean {
  * }
  * ```
  */
+const snapshotWrites = new Map<string, Promise<void>>();
+
+function serializeSnapshot<T>(cwd: string, operation: () => Promise<T>): Promise<T> {
+  const directory = path.resolve(cwd);
+  const key = process.platform === "win32" ? directory.toLowerCase() : directory;
+  const result = (snapshotWrites.get(key) ?? Promise.resolve()).then(operation);
+  const tail = result.then(
+    () => {},
+    () => {}
+  );
+  snapshotWrites.set(key, tail);
+  void tail.then(() => {
+    if (snapshotWrites.get(key) === tail) snapshotWrites.delete(key);
+  });
+  return result;
+}
+
 export namespace Snapshot {
   /**
    * Initializes a shadow Git repository in `.vellum/.git-shadow/`.
@@ -272,6 +293,14 @@ export namespace Snapshot {
     files: string[] = [],
     message?: string
   ): Promise<Result<string, SnapshotError>> {
+    return serializeSnapshot(workingDir, () => trackUnlocked(workingDir, files, message));
+  }
+
+  async function trackUnlocked(
+    workingDir: string,
+    files: string[],
+    message?: string
+  ): Promise<Result<string, SnapshotError>> {
     const resolvedDir = path.resolve(workingDir);
     const shadowPath = getShadowPath(resolvedDir);
 
@@ -336,7 +365,9 @@ export namespace Snapshot {
           .split("\0")
           .filter(Boolean);
         const batch: string[] = [];
+        const protectedFiles = new ProtectedFilesManager();
         for (const name of new Set(candidates)) {
+          if (protectedFiles.isProtected(name)) continue;
           const stat = await fs
             .lstat(path.join(resolvedDir, name))
             .catch((error: NodeJS.ErrnoException) => {
@@ -553,7 +584,35 @@ export namespace Snapshot {
    * }
    * ```
    */
+  export async function recordCreated(workingDir: string, file: string): Promise<void> {
+    if (!(await isInitialized(workingDir))) return;
+    const relative = path.relative(workingDir, file);
+    if (
+      !relative ||
+      relative === ".." ||
+      relative.startsWith(".." + path.sep) ||
+      path.isAbsolute(relative)
+    )
+      return;
+    if (new ProtectedFilesManager().isProtected(relative)) return;
+    await serializeSnapshot(workingDir, async () => {
+      const git = createShadowGit(
+        path.resolve(workingDir),
+        getShadowPath(path.resolve(workingDir))
+      );
+      // Intent-to-add marks only the path. No file contents enter the object store.
+      await git.raw(["--literal-pathspecs", "add", "--intent-to-add", "--", relative]);
+    });
+  }
+
   export async function restore(
+    workingDir: string,
+    hash: string
+  ): Promise<Result<string[], SnapshotError>> {
+    return serializeSnapshot(workingDir, () => restoreUnlocked(workingDir, hash));
+  }
+
+  async function restoreUnlocked(
     workingDir: string,
     hash: string
   ): Promise<Result<string[], SnapshotError>> {

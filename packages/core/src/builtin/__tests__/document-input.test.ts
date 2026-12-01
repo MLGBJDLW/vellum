@@ -1,10 +1,11 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { strToU8, zipSync } from "fflate";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { ToolContext } from "../../types/tool.js";
-import { readFileTool } from "../read-file.js";
+import { extractDocument, readFileTool } from "../read-file.js";
 
 function textPdf() {
   const stream = "BT /F1 12 Tf 72 720 Td (PDF Vellum) Tj ET";
@@ -62,6 +63,16 @@ it("reads native Word, Excel and PDF text through the file tool", async () => {
         "B3\tExample",
       ],
     ];
+    const project = join(workingDir, "project");
+    await mkdir(project);
+    files.push(["table.csv", "name,value\napples,4", "apples,4"]);
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIA6WPR3wAAAABJRU5ErkJggg==";
+    await writeFile(join(workingDir, "tiny.png"), Buffer.from(png, "base64"));
+    expect(await readFileTool.execute({ path: "tiny.png" }, ctx)).toMatchObject({
+      success: true,
+      output: { image: { data: png, mimeType: "image/png" } },
+    });
     for (const [path, bytes, expected] of files) {
       await writeFile(join(workingDir, path), bytes);
       const result = await readFileTool.execute({ path }, ctx);
@@ -69,8 +80,53 @@ it("reads native Word, Excel and PDF text through the file tool", async () => {
         success: true,
         output: { content: expect.stringContaining(expected) },
       });
+      const externalPath = join(workingDir, path);
+      const external = await readFileTool.execute(
+        { path: externalPath },
+        {
+          ...ctx,
+          workingDir: project,
+          approveExternalRead: async (selected) => selected === externalPath,
+        }
+      );
+      expect(external).toMatchObject({
+        success: true,
+        output: { content: expect.stringContaining(expected) },
+      });
     }
   } finally {
+    await rm(workingDir, { recursive: true, force: true });
+  }
+});
+
+it("closes the real document worker on cancellation and on its deadline", async () => {
+  const workingDir = await mkdtemp(join(tmpdir(), "vellum-worker-"));
+  const file = join(workingDir, "notes.docx");
+  const stop = vi.spyOn(Worker.prototype, "terminate");
+  try {
+    await writeFile(
+      file,
+      zipSync({ "word/document.xml": strToU8("<document><p><t>hello</t></p></document>") })
+    );
+    const controller = new AbortController();
+    const running = extractDocument(file, ".docx", controller.signal);
+    controller.abort();
+    await expect(running).rejects.toThrow("cancelled");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const deadline = expect(
+      extractDocument(file, ".docx", new AbortController().signal)
+    ).rejects.toThrow("timed out");
+    vi.advanceTimersByTime(30_000);
+    await deadline;
+    expect(stop).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+    await truncate(file, 24 * 1024 * 1024 + 1);
+    await expect(extractDocument(file, ".docx", new AbortController().signal)).rejects.toThrow(
+      "24 MiB"
+    );
+  } finally {
+    vi.useRealTimers();
+    stop.mockRestore();
     await rm(workingDir, { recursive: true, force: true });
   }
 });

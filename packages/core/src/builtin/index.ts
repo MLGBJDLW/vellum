@@ -232,6 +232,7 @@ export {
   shellParamsSchema,
   shellTool,
 } from "./shell.js";
+export { shellSessionTool } from "./shell-session.js";
 // Skill tools
 export {
   getSkillManager,
@@ -349,6 +350,7 @@ export const ALL_BUILTIN_TOOLS = [
   searchFilesTool,
   searchTool,
   shellTool,
+  shellSessionTool,
   skillTool,
   smartEditTool,
   todoManageTool,
@@ -411,6 +413,7 @@ import { saveMemoryTool } from "./save-memory.js";
 import { searchAndReplaceTool } from "./search-and-replace.js";
 import { searchFilesTool } from "./search-files.js";
 import { shellTool } from "./shell.js";
+import { shellSessionTool } from "./shell-session.js";
 
 export { executeShell } from "./utils/shell-helpers.js";
 

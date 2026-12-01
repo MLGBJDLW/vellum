@@ -1,5 +1,10 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import lockfile from "proper-lockfile";
+import { validatePath } from "../builtin/utils/path-security.js";
+import { importLegacyMemory } from "./legacy.js";
 
 import {
   type MemoryConfig,
@@ -38,7 +43,7 @@ export const DEFAULT_MEMORY_CONFIG: MemoryConfig = MemoryConfigSchema.parse({
   maxEntries: 100,
   maxEntrySize: 10_000,
   autoSummaryThreshold: 10,
-  autoCleanup: true,
+  autoCleanup: false,
 });
 
 export class ProjectMemoryService implements IProjectMemoryService {
@@ -46,43 +51,37 @@ export class ProjectMemoryService implements IProjectMemoryService {
   private memoryFilePath = "";
   private memory: ProjectMemory | null = null;
 
+  private root = "";
+  private invalid = new Set<string>();
+
+  constructor(private readonly scope: "project" | "personal" = "project") {}
+
+  get path(): string {
+    return this.memoryFilePath;
+  }
+
+  static pathFor(project: string, scope: "project" | "personal" = "project") {
+    return scope === "personal"
+      ? join(homedir(), ".vellum", "personal-memory.json")
+      : resolve(project, ".vellum", "memory.json");
+  }
+
   async initialize(projectPath: string, config?: Partial<MemoryConfig>): Promise<void> {
     this.config = MemoryConfigSchema.parse({ ...DEFAULT_MEMORY_CONFIG, ...config });
-    this.memoryFilePath = join(projectPath, ".vellum", "memory.json");
-
-    await mkdir(dirname(this.memoryFilePath), { recursive: true });
-
-    const existing = await this.loadFromDisk();
-    if (existing) {
-      this.memory = existing;
-      return;
-    }
-
-    const now = new Date();
-    this.memory = {
-      version: 1,
-      projectPath,
-      entries: {},
-      updatedAt: now,
-      stats: {
-        entryCount: 0,
-        createdAt: now,
-      },
-    };
-
-    await this.persist();
+    this.memoryFilePath = ProjectMemoryService.pathFor(projectPath, this.scope);
+    this.root = this.scope === "personal" ? homedir() : resolve(projectPath);
+    this.memory = await this.loadFromDisk();
   }
 
   async close(): Promise<void> {
-    if (!this.memory) {
-      return;
-    }
-    await this.persist();
+    // All mutations are committed before returning. A reader never overwrites a newer snapshot.
+    this.memory = null;
   }
 
   async getEntry(key: string): Promise<MemoryEntry | undefined> {
     const memory = this.ensureInitialized();
-    return memory.entries[key];
+    if (this.invalid.has(key)) throw new Error("Unreadable legacy memory record");
+    return Object.hasOwn(memory.entries, key) ? memory.entries[key] : undefined;
   }
 
   async setEntry(
@@ -91,46 +90,59 @@ export class ProjectMemoryService implements IProjectMemoryService {
     content: string,
     sessionId?: string
   ): Promise<void> {
-    const memory = this.ensureInitialized();
+    await this.upsertEntry(key, type, content, sessionId);
+  }
 
+  async upsertEntry(
+    key: string,
+    type: MemoryEntryType,
+    content: string,
+    sessionId?: string
+  ): Promise<boolean> {
     if (content.length > this.config.maxEntrySize) {
       throw new Error(`Memory entry exceeds maxEntrySize (${this.config.maxEntrySize})`);
     }
 
-    const now = new Date();
-    const existing = memory.entries[key];
+    return this.mutate((memory) => {
+      const now = new Date();
+      const existing = Object.hasOwn(memory.entries, key) ? memory.entries[key] : undefined;
 
-    const entry: MemoryEntry = MemoryEntrySchema.parse({
-      key,
-      type,
-      content,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-      metadata: {
-        sessionId: sessionId ?? existing?.metadata?.sessionId,
-        tags: existing?.metadata?.tags ?? [],
-        importance: existing?.metadata?.importance ?? 0.5,
-      },
+      const entry: MemoryEntry = MemoryEntrySchema.parse({
+        key,
+        type,
+        content,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+        metadata: {
+          sessionId: sessionId ?? existing?.metadata?.sessionId,
+          tags: existing?.metadata?.tags ?? [],
+          importance: existing?.metadata?.importance ?? 0.5,
+        },
+      });
+
+      memory.entries[key] = entry;
+      memory.updatedAt = now;
+      this.updateStats(memory, sessionId);
+      this.applyCleanup(memory);
+      return existing === undefined;
     });
-
-    memory.entries[key] = entry;
-    memory.updatedAt = now;
-    this.updateStats(memory, sessionId);
-    this.applyCleanup(memory);
-    await this.persist();
   }
 
   async deleteEntry(key: string): Promise<boolean> {
-    const memory = this.ensureInitialized();
-    if (!memory.entries[key]) {
-      return false;
-    }
+    return this.mutate((memory) => {
+      if (!Object.hasOwn(memory.entries, key)) {
+        return false;
+      }
 
-    delete memory.entries[key];
-    memory.updatedAt = new Date();
-    this.updateStats(memory, memory.stats.lastSessionId);
-    await this.persist();
-    return true;
+      delete memory.entries[key];
+      memory.updatedAt = new Date();
+      this.updateStats(memory, memory.stats.lastSessionId);
+      return true;
+    });
+  }
+
+  listKeys(): string[] {
+    return [...new Set([...Object.keys(this.ensureInitialized().entries), ...this.invalid])];
   }
 
   async listEntries(filter?: MemoryEntryType): Promise<MemoryEntry[]> {
@@ -144,11 +156,11 @@ export class ProjectMemoryService implements IProjectMemoryService {
     if (!confirm) {
       throw new Error("Confirmation required to clear memory");
     }
-    const memory = this.ensureInitialized();
-    memory.entries = {};
-    memory.updatedAt = new Date();
-    this.updateStats(memory, memory.stats.lastSessionId);
-    await this.persist();
+    await this.mutate((memory) => {
+      memory.entries = Object.create(null);
+      memory.updatedAt = new Date();
+      this.updateStats(memory, memory.stats.lastSessionId);
+    });
   }
 
   async export(): Promise<string> {
@@ -159,20 +171,19 @@ export class ProjectMemoryService implements IProjectMemoryService {
   async import(json: string, merge = true): Promise<void> {
     const parsed = JSON.parse(json) as unknown;
     const imported = ProjectMemorySchema.parse(parsed);
-    const memory = this.ensureInitialized();
+    await this.mutate((memory) => {
+      if (merge) {
+        memory.entries = { ...memory.entries, ...imported.entries };
+      } else {
+        memory.entries = { ...imported.entries };
+      }
 
-    if (merge) {
-      memory.entries = { ...memory.entries, ...imported.entries };
-    } else {
-      memory.entries = { ...imported.entries };
-    }
-
-    memory.updatedAt = new Date();
-    memory.stats.createdAt = imported.stats.createdAt ?? memory.stats.createdAt;
-    memory.stats.lastSessionId = imported.stats.lastSessionId ?? memory.stats.lastSessionId;
-    this.updateStats(memory, memory.stats.lastSessionId);
-    this.applyCleanup(memory);
-    await this.persist();
+      memory.updatedAt = new Date();
+      memory.stats.createdAt = imported.stats.createdAt ?? memory.stats.createdAt;
+      memory.stats.lastSessionId = imported.stats.lastSessionId ?? memory.stats.lastSessionId;
+      this.updateStats(memory, memory.stats.lastSessionId);
+      this.applyCleanup(memory);
+    });
   }
 
   async getStats(): Promise<{
@@ -203,21 +214,36 @@ export class ProjectMemoryService implements IProjectMemoryService {
     };
   }
 
-  async buildContext(maxTokens?: number): Promise<string> {
+  async buildContext(maxTokens?: number, query = ""): Promise<string> {
     const entries = await this.listEntries();
+    const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])].slice(0, 50);
+    const scores = new Map(
+      entries.map((entry) => {
+        const sample = `${entry.key} ${entry.content.slice(0, 1500)}`.toLowerCase();
+        const score = terms.reduce(
+          (n, word) => n + Number(sample.includes(word)),
+          entry.type === "preference" ? 0.5 : 0
+        );
+        return [entry.key, score];
+      })
+    );
+    entries.sort((a, b) => (scores.get(b.key) ?? 0) - (scores.get(a.key) ?? 0));
     if (entries.length === 0) {
       return "";
     }
 
-    const tokenBudget = maxTokens ? Math.max(0, maxTokens) : undefined;
-    const charBudget = tokenBudget ? tokenBudget * 4 : undefined;
+    const charBudget = maxTokens === undefined ? Infinity : Math.max(0, maxTokens) * 4;
+    if (charBudget < 40) return "";
 
-    const lines: string[] = ["Project memory:"];
+    const lines: string[] = [this.scope === "personal" ? "Personal memory:" : "Project memory:"];
     let currentLength = lines.join("\n").length;
 
     for (const entry of entries) {
-      const line = `- [${entry.type}] ${entry.key}: ${entry.content}`;
-      if (charBudget && currentLength + line.length + 1 > charBudget) {
+      const line = `- [${entry.type}] ${entry.key}: ${entry.content}`.slice(
+        0,
+        Math.min(maxTokens === undefined ? Infinity : 1600, charBudget - currentLength - 1)
+      );
+      if (charBudget - currentLength < 24) {
         break;
       }
       lines.push(line);
@@ -260,21 +286,61 @@ export class ProjectMemoryService implements IProjectMemoryService {
     memory.stats.entryCount = Object.keys(memory.entries).length;
   }
 
-  private async loadFromDisk(): Promise<ProjectMemory | null> {
+  private async loadFromDisk(): Promise<ProjectMemory> {
+    const checked = validatePath(this.memoryFilePath, this.root);
+    if (!checked.valid) throw new Error("Invalid memory store path");
+    let memory: ProjectMemory;
     try {
-      const raw = await readFile(this.memoryFilePath, "utf-8");
-      if (!raw.trim()) {
-        return null;
-      }
-      const parsed = JSON.parse(raw) as unknown;
-      return ProjectMemorySchema.parse(parsed);
-    } catch {
-      return null;
+      const info = await lstat(this.memoryFilePath);
+      if (!info.isFile() || info.nlink !== 1 || info.size > 32 * 1024 * 1024)
+        throw new Error("Invalid memory store file");
+      memory = ProjectMemorySchema.parse(JSON.parse(await readFile(checked.sanitizedPath, "utf8")));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      const now = new Date();
+      memory = {
+        version: 1,
+        projectPath: this.root,
+        entries: {},
+        updatedAt: now,
+        stats: { entryCount: 0, createdAt: now },
+      };
     }
+    memory.entries = Object.assign(Object.create(null), memory.entries);
+    this.invalid =
+      this.scope === "project" && !memory.legacyImported
+        ? await importLegacyMemory(this.root, memory)
+        : new Set();
+    return memory;
   }
 
-  private async persist(): Promise<void> {
-    const memory = this.ensureInitialized();
-    await writeFile(this.memoryFilePath, JSON.stringify(memory, null, 2), "utf-8");
+  private async mutate<T>(fn: (memory: ProjectMemory) => T): Promise<T> {
+    this.ensureInitialized();
+    const file = this.memoryFilePath;
+    if (!validatePath(file, this.root).valid) throw new Error("Invalid memory store path");
+    const directory = dirname(file);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const release = await lockfile.lock(directory, {
+      lockfilePath: join(directory, basename(file) + ".lock"),
+      retries: { retries: 50, factor: 1.2, minTimeout: 10, maxTimeout: 300, randomize: true },
+    });
+    const pending = join(directory, ".memory-" + randomUUID() + ".tmp");
+    try {
+      const fresh = await this.loadFromDisk();
+      const result = fn(fresh);
+      const data = JSON.stringify(fresh);
+      if (Buffer.byteLength(data) > 32 * 1024 * 1024)
+        throw new Error("Memory store exceeds the size limit");
+      await writeFile(pending, data, { flag: "wx", mode: 0o600 });
+      await rename(pending, file);
+      this.memory = fresh;
+      return result;
+    } finally {
+      try {
+        await rm(pending, { force: true });
+      } finally {
+        await release();
+      }
+    }
   }
 }

@@ -7,7 +7,8 @@
  * @see REQ-VIS-002 - Vision utilities
  */
 
-import { open, readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { type FileHandle, open, readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 
 import type {
@@ -508,9 +509,15 @@ export function needsResize(dimensions: ImageDimensions, options: ResizeOptions)
  */
 export async function readImageFile(
   filePath: string,
-  maxBytes = DEFAULT_MAX_FILE_SIZE
+  maxBytes = DEFAULT_MAX_FILE_SIZE,
+  handle?: FileHandle
 ): Promise<{ data: string; metadata: ImageMetadata }> {
-  const file = await open(filePath, "r");
+  const file =
+    handle ??
+    (await open(
+      filePath,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+    ));
   let buffer: Buffer;
   try {
     const stats = await file.stat();
@@ -524,7 +531,7 @@ export async function readImageFile(
       offset += bytesRead;
     }
   } finally {
-    await file.close();
+    if (!handle) await file.close();
   }
 
   const mimeType = detectMimeTypeFromBuffer(buffer);

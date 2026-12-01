@@ -6,7 +6,8 @@
 
 import { platform } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanupShellSessions, manageShellSession } from "../utils/background-shell.js";
 import { executeShell, killProcessTree } from "../utils/shell-helpers.js";
 
 describe("shell-helpers - background process", () => {
@@ -46,6 +47,35 @@ describe("shell-helpers - background process", () => {
     expect(result.killed).toBe(true);
     expect(result.isBackground).toBeUndefined();
     expect(result.stderr).toContain("aborted");
+  });
+
+  it("polls and writes to a real session-owned subprocess and reclaims it on close", async () => {
+    const owner = "interactive-test";
+    const command = isWindows
+      ? 'Write-Output "ready"; $line = [Console]::ReadLine(); Write-Output $line; Start-Sleep -Seconds 30'
+      : 'echo ready; read -r line; echo "$line"; sleep 30';
+    try {
+      const { processId } = await executeShell(command, { sessionId: owner, isBackground: true });
+      expect(processId).toBeDefined();
+      await expect(manageShellSession("another", "poll", processId)).rejects.toThrow("unavailable");
+      expect(await manageShellSession(owner, "list")).toMatchObject({ processes: [{ processId }] });
+      await manageShellSession(owner, "write", processId, "test input\n");
+      await vi.waitFor(
+        async () => {
+          expect(await manageShellSession(owner, "poll", processId)).toMatchObject({
+            stdout: expect.stringContaining("test input"),
+          });
+        },
+        { timeout: 10_000 }
+      );
+      await manageShellSession(owner, "stop", processId);
+      await vi.waitFor(async () =>
+        expect(await manageShellSession(owner, "poll", processId)).toMatchObject({ running: false })
+      );
+    } finally {
+      await cleanupShellSessions(owner);
+    }
+    expect(await manageShellSession(owner, "list")).toEqual({ processes: [] });
   });
 
   // Cleanup spawned processes after each test

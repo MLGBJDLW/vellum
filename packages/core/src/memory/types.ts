@@ -9,7 +9,7 @@ export const MemoryEntryTypeSchema = z.enum(["context", "preference", "decision"
 export type MemoryEntryType = z.infer<typeof MemoryEntryTypeSchema>;
 
 export const MemoryEntrySchema = z.object({
-  key: z.string().min(1).max(100),
+  key: z.string().min(1).max(151),
   type: MemoryEntryTypeSchema,
   content: z.string(),
   createdAt: z.coerce.date(),
@@ -28,6 +28,7 @@ export type MemoryEntry = z.infer<typeof MemoryEntrySchema>;
 export const ProjectMemorySchema = z.object({
   version: z.literal(1),
   projectPath: z.string(),
+  legacyImported: z.boolean().optional(),
   entries: z.record(z.string(), MemoryEntrySchema),
   updatedAt: z.coerce.date(),
   stats: z.object({

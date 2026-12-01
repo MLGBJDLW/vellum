@@ -19,6 +19,8 @@ import { StringDecoder } from "node:string_decoder";
 import { killProcessTree, sanitizeEnvironment } from "@vellum/sandbox";
 import { detectExecutionShell as detectShell } from "../../shell/execution.js";
 
+import { startBackgroundShell } from "./background-shell.js";
+
 export { detectShell, killProcessTree };
 
 import { SANDBOX_UNAVAILABLE, type SandboxBackend, type SandboxConfig } from "@vellum/sandbox";
@@ -101,6 +103,7 @@ export interface ShellResult {
 
   /** Process ID (set for background processes) */
   pid?: number;
+  processId?: string;
 
   /** Whether the process is running in background */
   isBackground?: boolean;
@@ -431,65 +434,13 @@ export async function executeShell(
     ? `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); ${command}`
     : command;
 
-  // Background process: spawn detached, unref, return immediately
   if (isBackground) {
-    const childProcess = spawn(shell, [...shellArgs, commandText], {
+    return startBackgroundShell(shell, [...shellArgs, commandText], {
       cwd,
       env: sanitizeEnvironment({ ...process.env, ...env }),
-      stdio: "ignore", // Detach all stdio
-      detached: true,
-      windowsHide: true,
-    });
-
-    return new Promise<ShellResult>((resolve) => {
-      childProcess.once("error", (error) => {
-        resolve({
-          stdout: "",
-          stderr: `Failed to start background process: ${error.message}`,
-          exitCode: null,
-          killed: false,
-          signal: null,
-          duration: Date.now() - startTime,
-        });
-      });
-      childProcess.once("spawn", () => {
-        if (abortSignal?.aborted && childProcess.pid) {
-          void killProcessTree(childProcess.pid).then(
-            () =>
-              resolve({
-                stdout: "",
-                stderr: "Operation aborted during background startup",
-                exitCode: null,
-                killed: true,
-                signal: "SIGTERM",
-                duration: Date.now() - startTime,
-              }),
-            (error: unknown) => {
-              childProcess.kill("SIGKILL");
-              resolve({
-                stdout: "",
-                stderr: `Process-tree termination failed: ${error instanceof Error ? error.message : String(error)}`,
-                exitCode: null,
-                killed: true,
-                signal: "SIGKILL",
-                duration: Date.now() - startTime,
-              });
-            }
-          );
-          return;
-        }
-        childProcess.unref();
-        resolve({
-          stdout: `Background process started with PID: ${childProcess.pid}`,
-          stderr: "",
-          exitCode: null,
-          killed: false,
-          signal: null,
-          duration: Date.now() - startTime,
-          pid: childProcess.pid,
-          isBackground: true,
-        });
-      });
+      owner: options.sessionId,
+      signal: abortSignal,
+      timeout,
     });
   }
 

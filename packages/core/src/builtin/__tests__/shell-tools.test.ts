@@ -3,6 +3,7 @@
  */
 
 import { platform } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolContext } from "../../types/index.js";
 import { bashTool } from "../bash.js";
@@ -256,11 +257,15 @@ describe("shellTool", () => {
     it("should use custom working directory", async () => {
       const { executeShell } = await import("../utils/index.js");
 
-      await shellTool.execute({ command: "pwd", timeout: 5000, cwd: "/custom/dir" }, mockContext);
+      const workingDir = process.cwd();
+      await shellTool.execute(
+        { command: "pwd", timeout: 5000, cwd: "packages" },
+        { ...mockContext, workingDir }
+      );
 
       expect(vi.mocked(executeShell)).toHaveBeenCalledWith(
         "pwd",
-        expect.objectContaining({ cwd: "/custom/dir" })
+        expect.objectContaining({ cwd: join(workingDir, "packages") })
       );
     });
 

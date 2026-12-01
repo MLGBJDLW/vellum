@@ -7,6 +7,7 @@ import {
   createAgentFactory,
   getToolEventBus,
   PathTrustManager,
+  Snapshot,
   UnifiedToolContainer,
 } from "@vellum/core";
 import { createLspTools, LspHub } from "@vellum/lsp";
@@ -53,6 +54,7 @@ export class WorkspaceRuntime {
     const previous = this.current;
     let projectRoot = cwd;
     for (let candidate = resolve(cwd); ; candidate = dirname(candidate)) {
+      if (candidate === resolve(homedir()) && candidate !== resolve(cwd)) break;
       if (existsSync(join(candidate, ".git")) || existsSync(join(candidate, ".vellum"))) {
         projectRoot = candidate;
         break;
@@ -91,18 +93,21 @@ export class WorkspaceRuntime {
         eventBus: getToolEventBus(),
         permissionChecker: this.options.getPermissionChecker?.(),
         executorConfig: {
-          fileDiagnostics: async (path, before, after) =>
-            hub?.diagnosticsAfterWrite(path, before, after),
+          fileDiagnostics: async (path, before, after) => {
+            if (before === undefined)
+              await Snapshot.recordCreated(cwd, path).catch(() => undefined);
+            return hub?.diagnosticsAfterWrite(path, before, after);
+          },
         },
       });
       container.registerBuiltins();
       hub = new LspHub({
         getGlobalConfigPath: async () => join(homedir(), ".vellum", "lsp.json"),
-        getProjectConfigPath: async () => join(cwd, ".vellum", "lsp.json"),
+        getProjectConfigPath: async () => join(projectRoot, ".vellum", "lsp.json"),
         canStartServer: () =>
           !released &&
           (!committed || process.cwd() === cwd) &&
-          PathTrustManager.getInstance().isTrusted(cwd),
+          PathTrustManager.getInstance().isTrusted(projectRoot),
         autoInstall: "never",
         idleTimeoutMs: 300000,
         maxRestartAttempts: 3,

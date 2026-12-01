@@ -11,6 +11,8 @@ import { z } from "zod";
 import type { AgentLevel } from "../agent/level.js";
 import type { OrchestratorCore } from "../agents/orchestrator/core.js";
 import type { TrustPreset } from "../permission/types.js";
+import type { SkillManager } from "../skill/manager.js";
+import type { SkillConfig, SkillLoaded } from "../skill/types.js";
 import type { Result } from "./result.js";
 
 // =============================================================================
@@ -104,6 +106,9 @@ export interface ToolContext {
   onFileWritten?: (path: string, before: string | undefined, after: string) => void;
   /** Parent-only workspace transition, supplied by runtimes that can reload project services. */
   switchWorkspace?: (path: string, signal: AbortSignal) => Promise<string>;
+  /** Explicit single-file approval supplied only by the interactive parent runtime. */
+  approveExternalRead?: (canonicalPath: string, signal: AbortSignal) => Promise<boolean>;
+  skills?: { manager?: SkillManager; config?: SkillConfig; activate(skill: SkillLoaded): void };
   /** Identifier for the current session */
   sessionId: string;
   /** Identifier for the message that triggered this tool call */
@@ -120,6 +125,10 @@ export interface ToolContext {
    * @returns Promise resolving to whether the action is permitted
    */
   checkPermission(action: string, resource?: string): Promise<boolean>;
+  approvePersonalMemory?: (
+    action: "save" | "recall",
+    details: Record<string, unknown>
+  ) => Promise<boolean>;
 
   // Multi-agent context (REQ-036)
   /** Agent level for enforcing hierarchy constraints (e.g., delegate_task checks this) */

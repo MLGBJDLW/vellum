@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createAgentFactory,
@@ -24,8 +25,8 @@ vi.mock("@vellum/core", async (importOriginal) => {
   };
 });
 
-const firstRoot = join(process.cwd(), "workspace-a");
-const nextRoot = join(process.cwd(), "workspace-b");
+const firstRoot = join(tmpdir(), "vellum-runtime-workspace-a");
+const nextRoot = join(tmpdir(), "vellum-runtime-workspace-b");
 let runtime: WorkspaceRuntime;
 const mode = vi.fn(() => "orch");
 const role = vi.fn<() => string | undefined>(() => undefined);

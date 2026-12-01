@@ -6,7 +6,7 @@ import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolContext } from "../../types/tool.js";
-import { type SavedMemoryEntry, saveMemoryTool } from "../save-memory.js";
+import { saveMemoryTool } from "../save-memory.js";
 
 describe("saveMemoryTool", () => {
   let ctx: ToolContext;
@@ -61,16 +61,15 @@ describe("saveMemoryTool", () => {
         expect(result.output.key).toBe("test-key");
         expect(result.output.namespace).toBe("default");
         expect(result.output.created).toBe(true);
-        expect(result.output.path).toContain("test-key.json");
+        expect(result.output.path).toContain("memory.json");
       }
 
       // Verify file was created
-      const filePath = join(testDir, ".vellum", "memory", "default", "test-key.json");
+      const filePath = join(testDir, ".vellum", "memory.json");
       const content = await readFile(filePath, "utf-8");
-      const entry = JSON.parse(content) as SavedMemoryEntry;
-      expect(entry.value).toBe("test-value");
+      const entry = JSON.parse(content).entries["test-key"];
+      expect(entry.content).toBe("test-value");
       expect(entry.key).toBe("test-key");
-      expect(entry.namespace).toBe("default");
     });
 
     it("should save memory to custom namespace", async () => {
@@ -85,10 +84,10 @@ describe("saveMemoryTool", () => {
       }
 
       // Verify file location
-      const filePath = join(testDir, ".vellum", "memory", "settings", "config-key.json");
+      const filePath = join(testDir, ".vellum", "memory.json");
       const content = await readFile(filePath, "utf-8");
-      const entry = JSON.parse(content) as SavedMemoryEntry;
-      expect(entry.namespace).toBe("settings");
+      const entry = JSON.parse(content).entries["settings/config-key"];
+      expect(entry.key).toBe("settings/config-key");
     });
 
     it("should update existing memory", async () => {
@@ -111,10 +110,10 @@ describe("saveMemoryTool", () => {
       }
 
       // Verify updated value
-      const filePath = join(testDir, ".vellum", "memory", "default", "update-key.json");
+      const filePath = join(testDir, ".vellum", "memory.json");
       const content = await readFile(filePath, "utf-8");
-      const entry = JSON.parse(content) as SavedMemoryEntry;
-      expect(entry.value).toBe("updated");
+      const entry = JSON.parse(content).entries["update-key"];
+      expect(entry.content).toBe("updated");
     });
 
     it("should preserve original storedAt on update", async () => {
@@ -131,11 +130,11 @@ describe("saveMemoryTool", () => {
         ctx
       );
 
-      const filePath = join(testDir, ".vellum", "memory", "default", "timestamp-key.json");
+      const filePath = join(testDir, ".vellum", "memory.json");
       const content = await readFile(filePath, "utf-8");
-      const entry = JSON.parse(content) as SavedMemoryEntry;
+      const entry = JSON.parse(content).entries["timestamp-key"];
 
-      expect(entry.storedAt).not.toBe(entry.updatedAt);
+      expect(entry.createdAt).not.toBe(entry.updatedAt);
     });
 
     it("should create directories if they don't exist", async () => {
@@ -146,7 +145,7 @@ describe("saveMemoryTool", () => {
 
       expect(result.success).toBe(true);
 
-      const filePath = join(testDir, ".vellum", "memory", "deep-namespace", "nested.json");
+      const filePath = join(testDir, ".vellum", "memory.json");
       const content = await readFile(filePath, "utf-8");
       expect(content).toContain("value");
     });
@@ -187,7 +186,7 @@ describe("saveMemoryTool", () => {
 
       expect(ctx.checkPermission).toHaveBeenCalledWith(
         "write",
-        expect.stringContaining("test.json")
+        expect.stringContaining("memory.json")
       );
     });
 

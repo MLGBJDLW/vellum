@@ -7,15 +7,16 @@
  * @module builtin/read-file
  */
 
-import { createReadStream } from "node:fs";
-import { type FileHandle, readFile, stat } from "node:fs/promises";
-import { extname, resolve } from "node:path";
+import { constants, createReadStream } from "node:fs";
+import { type FileHandle, open, readFile, realpath, stat } from "node:fs/promises";
+import { extname, isAbsolute, parse, relative, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { z } from "zod";
 
+import { ProtectedFilesManager } from "../permission/protected-files.js";
 import { defineTool, fail, ok } from "../types/index.js";
 import { detectMimeTypeFromExtension, readImageFile } from "../vision/utils.js";
-import { validatePath } from "./utils/index.js";
+import { isWithinWorkingDir, validatePath } from "./utils/index.js";
 import { TruncatedOutputManager } from "./utils/shell-helpers.js";
 
 /**
@@ -39,11 +40,13 @@ const CHARS_PER_TOKEN = 4;
 export async function extractDocument(
   path: string,
   format: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  file?: FileHandle
 ): Promise<string> {
   signal.throwIfAborted();
   const worker = new Worker(new URL("./document-worker.mjs", import.meta.url), {
-    workerData: { path, format },
+    workerData: { path, format, file },
+    transferList: file ? [file] : [],
     resourceLimits: { maxOldGenerationSizeMb: 192 },
     execArgv: [],
   });
@@ -65,6 +68,51 @@ export async function extractDocument(
     });
   } finally {
     await worker.terminate();
+  }
+}
+
+const protectedFiles = new ProtectedFilesManager();
+
+function isSelectableExternalFile(path: string): boolean {
+  if (TruncatedOutputManager.contains(path)) return false;
+  const local = relative(parse(path).root, path);
+  return (
+    !protectedFiles.isProtected(local) &&
+    (process.platform === "win32"
+      ? !path.startsWith("\\\\") && !local.includes(":")
+      : !/^\/(?:proc|sys|dev)(?:\/|$)/u.test(path))
+  );
+}
+
+async function openExternalFile(
+  path: string,
+  approve: (path: string, signal: AbortSignal) => Promise<boolean>,
+  signal: AbortSignal
+) {
+  if (!isSelectableExternalFile(path)) throw new Error("External file access denied.");
+  const canonical = await realpath(path);
+  if (!isSelectableExternalFile(canonical)) throw new Error("External file access denied.");
+  const before = await stat(canonical, { bigint: true });
+  if (!before.isFile()) throw new Error("Select a regular file for external read access.");
+  if (!(await approve(canonical, signal))) throw new Error("External file access denied.");
+  signal.throwIfAborted();
+  const file = await open(
+    canonical,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+  );
+  try {
+    const opened = await file.stat({ bigint: true });
+    if (
+      !opened.isFile() ||
+      opened.dev !== before.dev ||
+      opened.ino !== before.ino ||
+      (await realpath(path)) !== canonical
+    )
+      throw new Error("The selected file changed while requesting approval.");
+    return { file, canonical };
+  } catch (error) {
+    await file.close();
+    throw error;
   }
 }
 
@@ -255,6 +303,7 @@ export type ReadFileParams = z.infer<typeof readFileParamsSchema>;
 
 /** Output type for read_file tool */
 export interface ReadFileOutput {
+  image?: { type: "image"; data: string; mimeType: string };
   /** The file content (or specified line range) */
   content: string;
   /** The resolved path that was read */
@@ -298,10 +347,10 @@ export interface ReadFileOutput {
  * );
  * ```
  */
-export const readFileTool = defineTool({
+export const readFileTool = defineTool<typeof readFileParamsSchema, ReadFileOutput>({
   name: "read_file",
   description:
-    "Read a file's content. Can read entire file or specific line range. " +
+    "Read a file or selected lines. An absolute file outside the workspace requires explicit approval. " +
     'Use lineRange (e.g., "100-250") or startLine/endLine for partial reads. ' +
     "Output includes pagination hints (nextStartLine) for continuing to read large files.",
   parameters: readFileParamsSchema,
@@ -320,11 +369,17 @@ export const readFileTool = defineTool({
     const shellOutput =
       TruncatedOutputManager.contains(requested) ||
       (pathResult.valid && TruncatedOutputManager.contains(pathResult.sanitizedPath));
-    if (!shellOutput && !pathResult.valid) {
+    const external =
+      !shellOutput &&
+      ctx.approveExternalRead &&
+      isAbsolute(input.path) &&
+      !isWithinWorkingDir(requested, ctx.workingDir)
+        ? ctx.approveExternalRead
+        : undefined;
+    if (!shellOutput && !pathResult.valid && !external)
       return fail(pathResult.error ?? "Path traversal not allowed");
-    }
 
-    const resolvedPath = shellOutput ? requested : pathResult.sanitizedPath;
+    let resolvedPath = shellOutput ? requested : pathResult.sanitizedPath;
     let file: FileHandle | undefined;
 
     try {
@@ -336,7 +391,14 @@ export const readFileTool = defineTool({
           return fail("Shell output is unavailable for this session.");
         }
       }
-      const sizeCheck = checkFileSize((await (file ? file.stat() : stat(resolvedPath))).size);
+      if (external) {
+        const approved = await openExternalFile(requested, external, ctx.abortSignal);
+        file = approved.file;
+        resolvedPath = approved.canonical;
+      }
+      const fileInfo = await (file ? file.stat() : stat(resolvedPath));
+      if (!fileInfo.isFile()) return fail("Select a regular file to read.");
+      const sizeCheck = checkFileSize(fileInfo.size);
       // Determine effective start/end (lineRange takes precedence)
       let effectiveStart = input.startLine;
       let effectiveEnd = input.endLine;
@@ -352,7 +414,7 @@ export const readFileTool = defineTool({
 
       const format = extname(resolvedPath).toLowerCase();
       if (!shellOutput && detectMimeTypeFromExtension(resolvedPath)) {
-        const { data, metadata } = await readImageFile(resolvedPath, 5 * 1024 * 1024);
+        const { data, metadata } = await readImageFile(resolvedPath, 5 * 1024 * 1024, file);
         return ok({
           path: resolvedPath,
           content: "Image attachment",
@@ -383,7 +445,7 @@ export const readFileTool = defineTool({
         selectedContent = range.content;
       } else {
         const text = document
-          ? await extractDocument(resolvedPath, format, ctx.abortSignal)
+          ? await extractDocument(resolvedPath, format, ctx.abortSignal, file)
           : decodeText(file ? await file.readFile() : await readFile(resolvedPath));
         if (document && text.length > MAX_FILE_SIZE_BYTES && effectiveEnd === undefined)
           effectiveEnd = (effectiveStart ?? 1) + 499;
@@ -437,7 +499,7 @@ export const readFileTool = defineTool({
       }
       return fail("Unknown error occurred while reading file");
     } finally {
-      await file?.close();
+      if (file && file.fd !== -1) await file.close();
     }
   },
 

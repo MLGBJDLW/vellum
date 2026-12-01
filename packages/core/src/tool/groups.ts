@@ -102,7 +102,7 @@ export const BUILTIN_TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
   },
 
   execute: {
-    tools: ["bash", "shell"],
+    tools: ["bash", "shell", "shell_session"],
     description: "Shell and command execution tools",
   },
 

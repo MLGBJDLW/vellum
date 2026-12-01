@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { parentPort, workerData } from "node:worker_threads";
 
@@ -6,9 +7,11 @@ const maxExpanded = 48 * 1024 * 1024;
 const maxText = 4 * 1024 * 1024;
 
 async function readDocument() {
-  const file = await open(workerData.path, "r");
+  const file = workerData.file ?? (await open(workerData.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)));
   try {
-    const { size } = await file.stat();
+    const info = await file.stat();
+    if (!info.isFile()) throw new Error("Select a regular document file.");
+    const { size } = info;
     if (size > maxInput) throw new Error("Document exceeds the 24 MiB extraction limit.");
     const bytes = Buffer.alloc(size);
     let offset = 0;
@@ -78,6 +81,14 @@ async function officeText(bytes, format) {
             ))
       )
         return false;
+      if (
+        !Number.isSafeInteger(entry.originalSize) ||
+        entry.originalSize < 0 ||
+        entry.size > bytes.length ||
+        (entry.compression === 0 && entry.size !== entry.originalSize)
+      )
+        throw new Error("Invalid Office entry size.");
+      // fflate allocates a fixed originalSize output for deflate and copies size for stored entries.
       expanded += entry.originalSize;
       if (expanded > maxExpanded)
         throw new Error("Office document exceeds the XML extraction limit.");
@@ -94,7 +105,11 @@ async function officeText(bytes, format) {
     parser.on("opentag", onOpen);
     parser.on("text", onText);
     parser.on("closetag", onClose);
-    parser.write(new TextDecoder().decode(xml)).close();
+    const decoder = new TextDecoder();
+    for (let offset = 0; offset < xml.length; offset += 65536) {
+      parser.write(decoder.decode(xml.subarray(offset, offset + 65536), { stream: true }));
+    }
+    parser.write(decoder.decode()).close();
   }
   const output = [];
   let chars = 0;

@@ -36,6 +36,10 @@ export const shellParamsSchema = z.object({
     .optional()
     .default(DEFAULT_TIMEOUT)
     .describe("Optional timeout in milliseconds. Default: 0 (no deadline)."),
+  isBackground: z
+    .boolean()
+    .optional()
+    .describe("Run in the background. Manage the returned processId with shell_session."),
   /** Working directory for command execution */
   cwd: z.string().optional().describe("Working directory for command execution"),
 });
@@ -60,6 +64,9 @@ export interface ShellOutput {
   duration: number;
   /** Shell that was used */
   shell: string;
+  pid?: number;
+  processId?: string;
+  isBackground?: boolean;
 }
 
 /**
@@ -123,6 +130,7 @@ export const shellTool = defineTool({
       const sandboxOptions = getSandboxOptions(ctx);
       const result: ShellResult = await executeShell(input.command, {
         sessionId: ctx.sessionId,
+        isBackground: input.isBackground,
         cwd: workingDir,
         timeout: input.timeout,
         abortSignal: ctx.abortSignal,
@@ -138,6 +146,11 @@ export const shellTool = defineTool({
         killed: result.killed,
         duration: result.duration,
         ...(result.truncated && { truncated: true, savedOutputPath: result.savedOutputPath }),
+        ...(result.isBackground && {
+          pid: result.pid,
+          processId: result.processId,
+          isBackground: true,
+        }),
         shell,
       });
     } catch (error) {
