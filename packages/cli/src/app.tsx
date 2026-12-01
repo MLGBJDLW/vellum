@@ -30,7 +30,6 @@ import {
   loadSessionTodos,
   PathTrustManager,
   ProjectMemoryService,
-  policyToTrustPreset,
   registerAllBuiltinTools,
   registerGitTools,
   SearchService,
@@ -159,7 +158,6 @@ import { getSidebarWidth } from "./tui/components/Layout.js";
 import type { MemoryPanelProps } from "./tui/components/MemoryPanel.js";
 import type { SettingCategory } from "./tui/components/SettingsPanel.js";
 import { SIDEBAR_PANELS } from "./tui/components/Sidebar/SidebarHeader.js";
-import type { TrustMode } from "./tui/components/StatusBar/TrustModeIndicator.js";
 // Note: ProtectedFileLegend is rendered by tool output formatters, not app.tsx directly
 import type { SessionMetadata, SessionPreviewMessage } from "./tui/components/session/types.js";
 import type { TodoItemData } from "./tui/components/TodoItem.js";
@@ -234,20 +232,6 @@ import { CursorManager } from "./tui/utils/cursor-manager.js";
 import { sanitize } from "./tui/utils/textSanitizer.js";
 import { calculateCost, getContextWindow, getModelInfo } from "./utils/index.js";
 import { version } from "./version.js";
-
-function approvalPolicyToTrustMode(policy: ApprovalPolicy): TrustMode {
-  switch (policy) {
-    case "suggest":
-      return "ask";
-    case "auto-edit":
-    case "on-request":
-      return "auto";
-    case "full-auto":
-      return "full";
-    default:
-      throw new Error(`Unknown approval policy: ${policy}`);
-  }
-}
 
 /**
  * Props for the App component.
@@ -1718,7 +1702,7 @@ function AppContent({
   const permissionChecker = checker instanceof DefaultPermissionChecker ? checker : undefined;
   const savedApprovals = useRef(new WeakMap<object, Set<string>>());
   useEffect(() => {
-    permissionChecker?.trustManager.setCliPreset(policyToTrustPreset(requestedApproval));
+    permissionChecker?.trustManager.setApprovalPolicy(requestedApproval);
     permissionChecker?.sessionManager.clear();
     savedApprovals.current = new WeakMap();
   }, [permissionChecker, requestedApproval]);
@@ -1748,25 +1732,18 @@ function AppContent({
   requestedRef.current = requestedApproval;
   const applyApproval = useRef((policy: ApprovalPolicy): string => policy);
   applyApproval.current = (policy) => {
-    permissionChecker?.trustManager.setCliPreset(policyToTrustPreset(policy));
+    permissionChecker?.trustManager.setApprovalPolicy(policy);
     permissionChecker?.sessionManager.clear();
     savedApprovals.current = new WeakMap();
     setApprovalOverride(policy);
     const saved = saveSettings({ ...loadSettings(), approvalPolicy: policy });
-    const capped = permissionChecker?.trustManager.wasWorkspaceTrustCapped();
     return [
       translate("approvalPolicy.saved", { policy }),
-      capped && translate("approvalPolicy.capped"),
       !saved && translate("approvalPolicy.unsaved"),
     ]
       .filter(Boolean)
       .join(" ");
   };
-  const trustMode = approvalPolicyToTrustMode(
-    requestedApproval === "full-auto" && permissionChecker?.trustManager.wasWorkspaceTrustCapped()
-      ? "auto-edit"
-      : requestedApproval
-  );
   // ==========================================================================
   // Provider Status (ModelStatusBar integration)
   // ==========================================================================
@@ -4249,7 +4226,7 @@ function AppContent({
       tokenUsage={tokenUsage}
       turnUsage={turnUsage}
       totalTokens={totalTokens}
-      trustMode={trustMode}
+      trustMode={requestedApproval}
       undoBacktrack={undoBacktrack}
       releaseStatus={releaseStatus}
       redoBacktrack={redoBacktrack}

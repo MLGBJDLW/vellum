@@ -103,7 +103,7 @@ For detailed documentation, see [docs/tui.md](../../docs/tui.md).
 |--------|------|---------|-------------|
 | `theme` | `string` | `"dark"` | Color theme |
 | `vimMode` | `boolean` | `false` | Enable Vim keybindings |
-| `trustMode` | `string` | `"ask"` | Tool approval mode |
+| `approvalPolicy` | `string` | `"auto-edit"` in the default workflow | Use `/permissions` to choose `suggest`, `auto-edit`, `on-request`, or `full-auto` |
 
 ## Slash Commands
 

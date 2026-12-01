@@ -12,7 +12,6 @@ import {
   LLM,
   normalizeMode,
   PathTrustManager,
-  policyToTrustPreset,
   SANDBOX_POLICIES,
   type SandboxPolicy,
   TrustPresetManager,
@@ -341,11 +340,9 @@ program
       command.getOptionValueSource("mode") !== "cli" && process.env.VELLUM_MODE
         ? parseMode(process.env.VELLUM_MODE)
         : options.mode;
-    let effectiveApproval = options.approval ?? getSavedApprovalPolicy();
-
-    if (options.fullAuto) {
-      effectiveApproval = "full-auto";
-    }
+    const effectiveApproval = options.fullAuto
+      ? "full-auto"
+      : (options.approval ?? getSavedApprovalPolicy());
 
     // Initialize i18n before rendering (T019)
     initI18n({ cliLanguage: options.language });
@@ -380,7 +377,7 @@ program
         trustManager: new TrustPresetManager({
           workspacePath: () => process.cwd(),
           isWorkspaceTrusted: (path) => PathTrustManager.getInstance().isTrusted(path),
-          cliPreset: policyToTrustPreset(effectiveApproval ?? modeConfig.approvalPolicy),
+          approvalPolicy: effectiveApproval ?? modeConfig.approvalPolicy,
         }),
       });
 

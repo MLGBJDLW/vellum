@@ -454,21 +454,21 @@
     "activeHint": "Alt+←/→ panels · Esc chat"
   },
   "approvalPolicy": {
+    "status": "Approval: {{policy}}",
     "choose": "Choose an approval policy (current: {{policy}})",
     "saved": "Approval policy set to {{policy}}.",
     "unsaved": "Changed for this session. Could not save the approval preference.",
-    "capped": "Full automation requires a trusted workspace. Current effective policy: auto-edit.",
-    "sug": "Ask before changes and commands",
-    "auto": "Allow workspace edits, ask about commands",
-    "request": "Use the default rules and ask for other operations",
-    "full": "Automatically approve most operations in trusted workspaces",
+    "sug": "Allow workspace reads, ask before edits and shell commands",
+    "auto": "Allow workspace reads and edits, ask before shell commands",
+    "request": "Allow workspace edits and recognized read-only shell commands, ask before other commands",
+    "full": "Allow ordinary tools and shell commands in any workspace",
     "revoke": "Forget approvals for this session",
     "revoked": "Session approvals cleared.",
     "short": {
-      "sug": "Ask first",
+      "sug": "Allow reads",
       "auto": "Allow edits",
-      "request": "Use rules",
-      "full": "Trusted only"
+      "request": "Allow read-only commands",
+      "full": "Allow ordinary commands"
     }
   },
   "settingsPanel": {

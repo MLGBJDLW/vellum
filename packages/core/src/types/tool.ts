@@ -124,7 +124,11 @@ export interface ToolContext {
    * @param resource - Optional resource the action targets
    * @returns Promise resolving to whether the action is permitted
    */
-  checkPermission(action: string, resource?: string): Promise<boolean>;
+  checkPermission(
+    action: string,
+    resource?: string,
+    scope?: { action: string; processId?: string }
+  ): Promise<boolean>;
   approvePersonalMemory?: (
     action: "save" | "recall",
     details: Record<string, unknown>

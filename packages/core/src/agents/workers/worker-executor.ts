@@ -19,6 +19,7 @@ import { PromptLoader } from "../../prompts/prompt-loader.js";
 import { createUserMessage, type SessionMessage, SessionParts } from "../../session/message.js";
 import type { PermissionChecker } from "../../tool/index.js";
 import { getToolInputSchema } from "../../tool/schema.js";
+import type { ToolContext } from "../../types/tool.js";
 import type { WorkerCheckpoint, WorkerProgress } from "../orchestrator/checkpoint.js";
 import type { WorkerContext, WorkerResult } from "./base.js";
 import { createWorkerToolBridge } from "./worker-tool-bridge.js";
@@ -293,12 +294,25 @@ async function runWorker(
   // Get allowed tools for this worker
   const allowedToolNames = WORKER_TOOL_SETS[workerSlug] ?? WORKER_TOOL_SETS.coder ?? [];
   const parentPermissions = config?.permissionChecker;
+  const approvals = new WeakMap<ToolContext, { name: string; input: unknown }>();
   const permissionChecker: PermissionChecker | undefined = parentPermissions
     ? {
+        reuseCallApproval: parentPermissions.reuseCallApproval,
         checkPermission: async (name, input, toolContext) => {
+          // The bridge revalidates worker restrictions at execution time. Reuse
+          // only this run's parent answer for the exact same call and inputs.
+          const approved = approvals.get(toolContext);
+          if (approved?.name === name && approved.input === input) {
+            approvals.delete(toolContext);
+            return "allow";
+          }
           config?.onProgress?.({ status: "waiting", toolName: name });
           try {
-            return await parentPermissions.checkPermission(name, input, toolContext);
+            const decision = await parentPermissions.checkPermission(name, input, toolContext);
+            if (decision === "allow" && parentPermissions.reuseCallApproval) {
+              approvals.set(toolContext, { name, input });
+            }
+            return decision;
           } finally {
             config?.onProgress?.({ status: "running", toolName: name });
           }

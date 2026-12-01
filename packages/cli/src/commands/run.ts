@@ -7,7 +7,7 @@ import {
   createModeManager,
   createToolRegistry,
   LLM,
-  policyToTrustPreset,
+  PathTrustManager,
   TerminationReason,
   TrustPresetManager,
 } from "@vellum/core";
@@ -15,6 +15,7 @@ import { createOAuthCredentialAdapter, type McpConnection, type McpHub } from "@
 import { createId } from "@vellum/shared";
 import { createCliMcpHub } from "../mcp-runtime.js";
 import { WorkspaceRuntime } from "../workspace-runtime.js";
+import { getSavedApprovalPolicy } from "./permissions.js";
 import { getEffectiveThinkingConfig } from "./think.js";
 
 export interface RunOptions {
@@ -94,7 +95,8 @@ export async function handleRun(prompt: string, options: RunOptions): Promise<vo
       },
       trustManager: new TrustPresetManager({
         workspacePath: process.cwd(),
-        cliPreset: options.approval ? policyToTrustPreset(options.approval) : undefined,
+        isWorkspaceTrusted: (path) => PathTrustManager.getInstance().isTrusted(path),
+        approvalPolicy: options.approval ?? getSavedApprovalPolicy(),
       }),
     });
     const runtime = new WorkspaceRuntime({

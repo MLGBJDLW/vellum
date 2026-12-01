@@ -14,10 +14,10 @@ import type { FileRestriction } from "./restrictions.js";
  * Schema for approval policy levels.
  *
  * Defines how agent actions are approved:
- * - `suggest`: All actions require user confirmation
- * - `auto-edit`: File edits auto-approved, commands require confirmation
- * - `on-request`: Auto-approved until agent requests confirmation
- * - `full-auto`: All actions auto-approved (most permissive)
+ * - `suggest`: Read workspace files automatically, ask for edits and shell commands
+ * - `auto-edit`: Also allow workspace edits, ask before running shell commands
+ * - `on-request`: Also allow shell commands covered by default read-only rules
+ * - `full-auto`: Also run ordinary shell commands automatically in the current workspace
  *
  * @example
  * ```typescript
@@ -45,13 +45,13 @@ export const ApprovalPolicySchema = z.enum(["suggest", "auto-edit", "on-request"
  * function getApprovalBehavior(policy: ApprovalPolicy): string {
  *   switch (policy) {
  *     case 'suggest':
- *       return 'All actions require confirmation';
+ *       return 'Ask for edits and commands';
  *     case 'auto-edit':
  *       return 'File edits auto, commands ask';
  *     case 'on-request':
- *       return 'Auto until AI requests confirmation';
+ *       return 'Ask for commands outside the default rules';
  *     case 'full-auto':
- *       return 'All actions auto-approved';
+ *       return 'Run ordinary commands automatically';
  *   }
  * }
  * ```
@@ -140,7 +140,8 @@ const APPROVAL_TO_TRUST_MAPPING: Record<ApprovalPolicy, TrustPreset> = {
 };
 
 /**
- * Converts an ApprovalPolicy to the corresponding TrustPreset.
+ * Returns the underlying trust preset. TrustPresetManager also uses the original
+ * approval policy to decide whether to ask before running shell commands.
  *
  * Maps the approval level to the Phase 10 permission system's TrustPreset:
  * - `suggest` → `cautious` (conservative, most actions need approval)

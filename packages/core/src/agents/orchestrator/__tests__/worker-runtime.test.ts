@@ -5,6 +5,7 @@ import { AgentLoop, type AgentLoopConfig } from "../../../agent/loop.js";
 import { createModeRegistry } from "../../../agent/mode-registry.js";
 import { delegateAgentTool } from "../../../builtin/delegate-agent.js";
 import { CostService } from "../../../cost/service.js";
+import { DefaultPermissionChecker } from "../../../permission/checker.js";
 import { PromptLoader } from "../../../prompts/prompt-loader.js";
 import { createUserMessage, LLM, SessionParts } from "../../../session/index.js";
 import { UnifiedToolContainer } from "../../../tool/container.js";
@@ -86,6 +87,44 @@ describe("Orchestrator worker runtime", () => {
     expect(LLM.stream).not.toHaveBeenCalled();
     expect(readFile).not.toHaveBeenCalled();
     expect(orchestrator.getActiveSubagents()).toEqual([]);
+  });
+
+  it("prompts once for a delegated shell call and separately for a different command", async () => {
+    const { orchestrator, tools } = createRuntime();
+    tools.registerTool({
+      definition: {
+        name: "shell",
+        kind: "shell",
+        description: "Check command authorization without running a process",
+        parameters: z.object({ command: z.string() }),
+      },
+      async execute({ command }, ctx) {
+        await ctx.checkPermission("shell", command);
+        await ctx.checkPermission("shell", "echo separate");
+        return { success: true, output: "ok" };
+      },
+    });
+    vi.mocked(LLM.stream)
+      .mockReturnValueOnce(
+        (async function* () {
+          yield {
+            type: "toolCall" as const,
+            id: "worker-check",
+            name: "shell",
+            input: { command: "echo example" },
+          };
+          yield { type: "done" as const, stopReason: "tool_use" as const };
+        })()
+      )
+      .mockReturnValueOnce(finalStream("Done"));
+    const askHandler = vi.fn(async () => "once" as const);
+    const permissionChecker = new DefaultPermissionChecker({ askHandler });
+    const result = await orchestrator.executeTask("Check commands", 2, {
+      targetAgent: "coder",
+      permissionChecker,
+    });
+    expect(result.overallStatus).toBe("success");
+    expect(askHandler.mock.calls).toHaveLength(2);
   });
 
   it("reports failure when a late permission recheck stops a worker", async () => {

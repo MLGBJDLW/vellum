@@ -26,6 +26,8 @@ describe("headless delegated runs", () => {
     directory = await mkdtemp(join(tmpdir(), "vellum-headless-"));
     previousExitCode = process.exitCode;
     process.exitCode = undefined;
+    vi.stubEnv("HOME", join(directory, "home"));
+    vi.stubEnv("USERPROFILE", join(directory, "home"));
     vi.stubEnv("VELLUM_TRUST_PRESET", "default");
     vi.spyOn(process, "cwd").mockReturnValue(directory);
     vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -73,6 +75,51 @@ describe("headless delegated runs", () => {
     expect(JSON.parse(stdout)).toEqual({ success: true, text: "Pipeline result" });
     expect(process.exitCode).not.toBe(1);
   });
+
+  it.each([
+    { trusted: false, saved: undefined, flag: "full-auto", allowed: true },
+    { trusted: true, saved: undefined, flag: "full-auto", allowed: true },
+    { trusted: true, saved: "full-auto", flag: undefined, allowed: true },
+    { trusted: false, saved: "full-auto", flag: undefined, allowed: true },
+    { trusted: true, saved: "full-auto", flag: "auto-edit", allowed: false },
+    { trusted: false, saved: undefined, flag: undefined, allowed: false },
+  ] as const)(
+    "applies headless approval (trusted=$trusted saved=$saved flag=$flag)",
+    async ({ trusted, saved, flag, allowed }) => {
+      vi.stubEnv("VELLUM_TRUST_PRESET", "relaxed");
+      if (saved) {
+        const settings = join(directory, "home", ".vellum");
+        await mkdir(settings, { recursive: true });
+        await writeFile(join(settings, "settings.json"), JSON.stringify({ approvalPolicy: saved }));
+      }
+      vi.spyOn(PathTrustManager.getInstance(), "isTrusted").mockImplementation(
+        (path) => path === directory && trusted
+      );
+      const stream = vi.spyOn(LLM, "stream");
+      stream.mockReturnValueOnce(
+        (async function* () {
+          yield {
+            type: "toolCall" as const,
+            id: "echo",
+            name: "shell",
+            input: { command: "echo hello" },
+          };
+          yield { type: "done" as const, stopReason: "tool_use" as const };
+        })()
+      );
+      stream.mockImplementation(async function* () {
+        yield { type: "done", stopReason: "end_turn" };
+      });
+
+      await handleRun("Echo hello", { provider: "anthropic", model: "test-model", approval: flag });
+
+      expect(execute).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      expect(JSON.stringify(stream.mock.lastCall?.[0].messages)).toContain(
+        allowed ? "Executed" : "Permission denied for tool: shell"
+      );
+      await expect(access(join(directory, "home", ".vellum", "trusted.json"))).rejects.toThrow();
+    }
+  );
 
   it.each([false, true])(
     "denies a destructive tool in a direct run (resume=%s)",
@@ -129,8 +176,6 @@ describe("headless delegated runs", () => {
 
   it("discovers a real stdio MCP server only after the workspace is trusted", async () => {
     vi.stubEnv("VELLUM_TEST_DISABLE_MCP", "0");
-    vi.stubEnv("HOME", join(directory, "home"));
-    vi.stubEnv("USERPROFILE", join(directory, "home"));
     const trusted = vi.spyOn(PathTrustManager.getInstance(), "isTrusted").mockReturnValue(false);
     await mkdir(join(directory, ".vellum"), { recursive: true });
     const script = join(directory, "fixture.cjs");
@@ -164,8 +209,15 @@ describe("headless delegated runs", () => {
       })
     );
     let called = false;
+    let checkedShell = false;
     const stream = vi.spyOn(LLM, "stream").mockImplementation(async function* ({ tools }) {
       const echo = tools?.find((tool) => tool.name.endsWith("/echo"));
+      if (!checkedShell && !echo) {
+        checkedShell = true;
+        yield { type: "toolCall", id: "local", name: "shell", input: { command: "echo hello" } };
+        yield { type: "done", stopReason: "tool_use" };
+        return;
+      }
       if (echo && !called) {
         called = true;
         yield { type: "toolCall", id: "echo", name: echo.name, input: {} };
@@ -183,6 +235,8 @@ describe("headless delegated runs", () => {
       approval: "full-auto",
     } as const;
     await handleRun("Hello", opts);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(stream.mock.lastCall?.[0].messages)).toContain("Executed");
     await expect(access(marker)).rejects.toThrow();
     expect(stream.mock.lastCall?.[0].tools?.some((tool) => tool.name.startsWith("lsp_"))).toBe(
       true

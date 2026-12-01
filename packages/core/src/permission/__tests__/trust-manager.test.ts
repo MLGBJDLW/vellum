@@ -129,6 +129,43 @@ describe("TrustPresetManager", () => {
   // ============================================
 
   describe("getEffectiveConfig", () => {
+    it("changes shell approval immediately when switching interactive policies", () => {
+      const manager = new TrustPresetManager({ approvalPolicy: "auto-edit" });
+      expect(manager.getEffectiveConfig().bash).toEqual({ "rm -rf": "deny", "*": "ask" });
+
+      manager.setApprovalPolicy("on-request");
+      expect(manager.getEffectiveConfig().bash).toMatchObject({
+        "git status": "allow",
+        "*": "ask",
+      });
+
+      manager.setApprovalPolicy("suggest");
+      expect(manager.getEffectiveConfig()).toMatchObject({ edit: "ask", bash: "ask" });
+      manager.setCliPreset("default");
+      expect(manager.getEffectiveConfig().bash).toMatchObject({ "git status": "allow" });
+    });
+
+    it("honors an explicit full-auto policy independently of workspace trust", () => {
+      let trusted = false;
+      const manager = new TrustPresetManager({
+        approvalPolicy: "full-auto",
+        workspacePath: "/workspace",
+        isWorkspaceTrusted: () => trusted,
+      });
+      expect(manager.isWorkspaceTrusted()).toBe(false);
+      expect(manager.getEffectiveConfig().bash).toMatchObject({ "*": "allow" });
+      trusted = true;
+      expect(manager.getEffectiveConfig().bash).toMatchObject({ "*": "allow" });
+    });
+
+    it("keeps explicit command rules when applying an approval policy", () => {
+      const manager = new TrustPresetManager({
+        approvalPolicy: "auto-edit",
+        config: { bash: { "git status": "deny" } },
+      });
+      expect(manager.getEffectiveConfig().bash).toEqual({ "git status": "deny" });
+    });
+
     it("should return config based on effective preset", () => {
       const manager = new TrustPresetManager({ cliPreset: "paranoid" });
       const config = manager.getEffectiveConfig();

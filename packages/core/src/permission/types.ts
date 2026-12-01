@@ -70,6 +70,9 @@ export const PermissionConfigSchema = z.object({
   /** Trust preset (optional, used as base configuration) */
   preset: TrustPresetSchema.optional(),
 
+  /** Local read-only operations. Legacy restrictions on file access also apply. */
+  read: PermissionLevelSchema.optional(),
+
   /** File editing permission */
   edit: PermissionLevelSchema.optional(),
 
@@ -201,9 +204,10 @@ export type PermissionRecord = z.infer<typeof PermissionRecordSchema>;
 // Trust Preset Configurations
 // ============================================
 
-/**
- * Default permission configurations for each trust preset
- */
+/** Shell defaults for policies that require confirmation before running commands. */
+export const AUTO_EDIT_SHELL_RULES = { "rm -rf": "deny", "*": "ask" } as const;
+
+/** Default permission configurations for each trust preset. */
 export const TRUST_PRESET_CONFIGS: Record<TrustPreset, Omit<PermissionConfig, "preset">> = {
   paranoid: {
     edit: "deny",
@@ -222,11 +226,10 @@ export const TRUST_PRESET_CONFIGS: Record<TrustPreset, Omit<PermissionConfig, "p
   default: {
     edit: "allow",
     bash: {
+      ...AUTO_EDIT_SHELL_RULES,
       "git status": "allow",
       "git diff": "allow",
       "git log": "allow",
-      "rm -rf": "deny",
-      "*": "ask",
     },
     webfetch: "ask",
     external_directory: "ask",
@@ -327,6 +330,7 @@ export function resolvePermissionConfig(
   const baseConfig = TRUST_PRESET_CONFIGS[preset];
 
   return {
+    read: config.read ?? config.edit ?? (preset === "paranoid" ? "deny" : "allow"),
     edit: config.edit ?? baseConfig.edit,
     bash: config.bash ?? baseConfig.bash,
     webfetch: config.webfetch ?? baseConfig.webfetch,

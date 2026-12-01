@@ -269,48 +269,15 @@ describe("TokenCounter", () => {
 // =============================================================================
 
 describe("TrustModeIndicator", () => {
-  describe("Trust Mode Icons", () => {
-    it("should render ask mode with ring icon", () => {
-      const { lastFrame } = renderWithTheme(<TrustModeIndicator mode="ask" />);
-      const frame = lastFrame() ?? "";
-      expect(frame).toContain("◎");
-      expect(frame).toContain("Approval: Ask");
-    });
-
-    it("should render auto mode with filled circle icon", () => {
-      const { lastFrame } = renderWithTheme(<TrustModeIndicator mode="auto" />);
-      const frame = lastFrame() ?? "";
-      expect(frame).toContain("◉");
-      expect(frame).toContain("Approval: Auto");
-    });
-
-    it("should render full mode with solid circle icon", () => {
-      const { lastFrame } = renderWithTheme(<TrustModeIndicator mode="full" />);
-      const frame = lastFrame() ?? "";
-      expect(frame).toContain("●");
-      expect(frame).toContain("Approval: Full");
-    });
-  });
-
-  describe("Trust Mode Display", () => {
-    it("should display icon and label together", () => {
-      const { lastFrame } = renderWithTheme(<TrustModeIndicator mode="ask" />);
-      const frame = lastFrame() ?? "";
-      expect(frame).toContain("◎");
-      expect(frame).toContain("Approval: Ask");
-    });
-
-    it("should display auto mode correctly", () => {
-      const { lastFrame } = renderWithTheme(<TrustModeIndicator mode="auto" />);
-      const frame = lastFrame() ?? "";
-      expect(frame).toMatch(/◉.*Approval: Auto/);
-    });
-
-    it("should display full mode correctly", () => {
-      const { lastFrame } = renderWithTheme(<TrustModeIndicator mode="full" />);
-      const frame = lastFrame() ?? "";
-      expect(frame).toMatch(/●.*Approval: Full/);
-    });
+  it.each([
+    ["suggest", "◎"],
+    ["auto-edit", "◉"],
+    ["on-request", "◇"],
+    ["full-auto", "●"],
+  ] as const)("displays the selected %s policy", (policy, icon) => {
+    const { lastFrame } = renderWithTheme(<TrustModeIndicator mode={policy} />);
+    expect(lastFrame()).toContain(icon);
+    expect(lastFrame()).toContain(`Approval: ${policy}`);
   });
 });
 
@@ -330,7 +297,7 @@ describe("StatusBar", () => {
           mode="vibe"
           modelName="claude-3-opus"
           tokens={{ current: 5000, max: 100000 }}
-          trustMode="auto"
+          trustMode="auto-edit"
           cost={0.02}
         />
       );
@@ -378,11 +345,11 @@ describe("StatusBar", () => {
 
     it("should render with trust mode when model is present", () => {
       const { lastFrame } = renderWithTheme(
-        <StatusBar mode="vibe" modelName="claude-3" trustMode="full" />
+        <StatusBar mode="vibe" modelName="claude-3" trustMode="full-auto" />
       );
       const frame = lastFrame() ?? "";
       expect(frame).toContain("●");
-      expect(frame).toContain("Approval: Full");
+      expect(frame).toContain("Approval: full-auto");
     });
 
     it("should render with model and tokens", () => {
@@ -439,29 +406,29 @@ describe("StatusBar", () => {
   describe("Combined Trust Modes in Status Bar", () => {
     it("should show ask mode in full status bar", () => {
       const { lastFrame } = renderWithTheme(
-        <StatusBar mode="vibe" modelName="claude-3" trustMode="ask" />
+        <StatusBar mode="vibe" modelName="claude-3" trustMode="suggest" />
       );
       const frame = lastFrame() ?? "";
       expect(frame).toContain("◎");
-      expect(frame).toContain("Approval: Ask");
+      expect(frame).toContain("Approval: suggest");
     });
 
     it("should show auto mode in full status bar", () => {
       const { lastFrame } = renderWithTheme(
-        <StatusBar mode="vibe" modelName="claude-3" trustMode="auto" />
+        <StatusBar mode="vibe" modelName="claude-3" trustMode="auto-edit" />
       );
       const frame = lastFrame() ?? "";
       expect(frame).toContain("◉");
-      expect(frame).toContain("Approval: Auto");
+      expect(frame).toContain("Approval: auto-edit");
     });
 
     it("should show full mode in full status bar", () => {
       const { lastFrame } = renderWithTheme(
-        <StatusBar mode="vibe" modelName="claude-3" trustMode="full" />
+        <StatusBar mode="vibe" modelName="claude-3" trustMode="full-auto" />
       );
       const frame = lastFrame() ?? "";
       expect(frame).toContain("●");
-      expect(frame).toContain("Approval: Full");
+      expect(frame).toContain("Approval: full-auto");
     });
   });
 

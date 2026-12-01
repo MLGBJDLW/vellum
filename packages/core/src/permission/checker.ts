@@ -10,13 +10,17 @@
  */
 
 import { isAbsolute } from "node:path";
-import { isWithinWorkingDir } from "../builtin/utils/path-security.js";
+import {
+  isWithinWorkingDir,
+  isWithinWorkingDirSecureSync,
+} from "../builtin/utils/path-security.js";
 import type { PermissionChecker, PermissionDecision } from "../tool/executor.js";
 import type { ToolContext } from "../types/tool.js";
 
 import { type AskResult, type PermissionAskHandler, PermissionAskService } from "./ask-service.js";
 import { AutoApprovalLimitsHandler } from "./auto-approval.js";
 import { DangerousOperationDetector } from "./danger-detector.js";
+import { LSP_TOOL_PERMISSIONS } from "./defaults.js";
 import {
   createPermissionCheckEvent,
   createPermissionDeniedEvent,
@@ -25,6 +29,7 @@ import {
   type PermissionGrantedEvent,
 } from "./event-bus.js";
 import { SessionPermissionManager } from "./session-manager.js";
+import { shellSessionPermission } from "./shell-session.js";
 import {
   isToolAllowedByGroups,
   type PermissionToolGroupConfig,
@@ -48,6 +53,8 @@ import { Wildcard } from "./wildcard.js";
  * Permission type mapping from tool kind to config key.
  */
 type PermissionType =
+  | "read"
+  | "other"
   | "edit"
   | "delete"
   | "bash"
@@ -55,6 +62,66 @@ type PermissionType =
   | "external_directory"
   | "doom_loop"
   | "mcp";
+
+const GIT_INSPECTION_TOOLS = new Set(["git_status", "git_diff", "git_log"]);
+const COMMAND_TOOLS = new Set([
+  "shell",
+  "bash",
+  "shell_session",
+  "execute",
+  "execute_command",
+  "bash_execute",
+  "attempt_completion",
+]);
+const NETWORK_TOOLS = new Set([
+  "web_search",
+  "web_fetch",
+  "fetch_url",
+  "fetch_tool",
+  "search_tool",
+  "doc_lookup",
+  "browser",
+]);
+
+function gitInspectionCommand(tool: string, input: Record<string, unknown>) {
+  if (GIT_INSPECTION_TOOLS.has(tool)) return `git ${tool.slice(4)}`;
+  if (input.action === "list") {
+    if (tool === "git_branch") return input.remote ? "git branch -a" : "git branch";
+    if (tool === "git_stash") return "git stash list";
+  }
+  return undefined;
+}
+
+const WORKSPACE_READS = new Set([
+  "read",
+  "read_file",
+  "read_many_files",
+  "glob",
+  "search_files",
+  "codebase_search",
+  "list_dir",
+  "recall_memory",
+]);
+const EDIT_OPERATIONS = new Set([
+  "write",
+  "edit",
+  "edit_file",
+  "write_file",
+  "apply_diff",
+  "apply_patch",
+  "multi_edit",
+  "insert_at_line",
+  "search_and_replace",
+  "smart_edit",
+  "copy_file",
+  "move_file",
+  "create_directory",
+  "todo_write",
+  "todo_manage",
+  "save_memory",
+  "lsp_format",
+  "lsp_rename",
+]);
 
 /**
  * Options for DefaultPermissionChecker.
@@ -142,6 +209,7 @@ export interface PermissionResolutionResult {
  * ```
  */
 export class DefaultPermissionChecker implements PermissionChecker {
+  readonly reuseCallApproval = true;
   readonly #trustManager: TrustPresetManager;
   readonly #sessionManager: SessionPermissionManager;
   readonly #dangerDetector: DangerousOperationDetector;
@@ -209,8 +277,31 @@ export class DefaultPermissionChecker implements PermissionChecker {
     params: unknown,
     context: ToolContext
   ): Promise<PermissionResolutionResult> {
-    const permissionType = this.#inferPermissionType(toolName, params);
-    const pattern = this.#extractPattern(toolName, params, permissionType);
+    const input = (params ?? {}) as Record<string, unknown>;
+    const sessionOperation =
+      toolName === "shell_session" ? shellSessionPermission(input) : undefined;
+    const inspection = sessionOperation?.readOnly
+      ? sessionOperation.command
+      : gitInspectionCommand(toolName, input);
+    const permissionType = inspection ? "read" : this.#inferPermissionType(toolName, params);
+    const pattern =
+      sessionOperation?.command ??
+      inspection ??
+      this.#extractPattern(toolName, params, permissionType);
+    // Legacy command/network aliases still obey configured denials. An unrecognized
+    // tool may not inherit a blanket allow just by choosing its name or input keys.
+    const unrecognized =
+      (permissionType === "bash" &&
+        !COMMAND_TOOLS.has(toolName) &&
+        !(toolName === "git_branch" && pattern)) ||
+      (permissionType === "webfetch" &&
+        !NETWORK_TOOLS.has(toolName) &&
+        !toolName.startsWith("network:"));
+    let sessionPattern = pattern;
+    if (sessionOperation)
+      sessionPattern = JSON.stringify([toolName, sessionOperation.scope, pattern]);
+    else if (inspection) sessionPattern = JSON.stringify([toolName, input]);
+    else if (unrecognized && pattern) sessionPattern = JSON.stringify([toolName, pattern]);
     // Emit check event
     if (this.#emitEvents) {
       this.#eventBus.emit(
@@ -222,12 +313,12 @@ export class DefaultPermissionChecker implements PermissionChecker {
       );
     }
 
-    const danger = this.#checkDanger(toolName, params, permissionType);
+    const danger = this.#checkDanger(toolName, params, permissionType, context, pattern);
     if (danger?.decision === "deny") {
       this.#emitDenied(toolName, permissionType, danger.reason, true, context.sessionId);
       return danger;
     }
-    const configResult = this.#resolveFromConfig(permissionType, pattern);
+    const configResult = this.#resolveFromConfig(permissionType, pattern, inspection);
     if (configResult.decision === "deny") {
       this.#emitDenied(toolName, permissionType, configResult.reason, true, context.sessionId);
       return configResult;
@@ -257,7 +348,7 @@ export class DefaultPermissionChecker implements PermissionChecker {
       };
     }
     // Automatic decisions yield back to the operator when a configured budget is reached.
-    const session = this.#checkSessionCache(permissionType, pattern);
+    const session = this.#checkSessionCache(permissionType, sessionPattern);
     const automatic =
       !danger &&
       toolGroupResult?.autoApprove &&
@@ -265,7 +356,7 @@ export class DefaultPermissionChecker implements PermissionChecker {
       permissionType !== "mcp" &&
       permissionType !== "external_directory"
         ? toolGroupResult
-        : (session ?? (!danger ? configResult : undefined));
+        : (session ?? (!danger && !unrecognized ? configResult : undefined));
     if (
       automatic?.decision === "deny" ||
       (automatic?.decision === "allow" && !this.#autoApprovalHandler.isLimitReached())
@@ -277,7 +368,13 @@ export class DefaultPermissionChecker implements PermissionChecker {
     }
 
     // Step 4: Ask user (if handler is set)
-    const askResult = await this.#askUser(toolName, permissionType, pattern, params, context);
+    const askResult = await this.#askUser(
+      toolName,
+      permissionType,
+      sessionPattern,
+      params,
+      context
+    );
     this.#emitGrantedOrDenied(toolName, permissionType, askResult, context.sessionId, pattern);
     return askResult;
   }
@@ -423,6 +520,14 @@ export class DefaultPermissionChecker implements PermissionChecker {
     if (lowerName.startsWith("mcp:")) return "mcp";
     if (lowerName === "read_external_file") return "external_directory";
     if (lowerName === "delete_file" || lowerName === "delete") return "delete";
+    if (
+      WORKSPACE_READS.has(lowerName) ||
+      (Object.hasOwn(LSP_TOOL_PERMISSIONS, lowerName) &&
+        LSP_TOOL_PERMISSIONS[lowerName as keyof typeof LSP_TOOL_PERMISSIONS] === "read") ||
+      lowerName === "lsp_completion" ||
+      lowerName === "lsp_implementation"
+    )
+      return "read";
 
     if (
       lowerName.startsWith("git_") ||
@@ -432,12 +537,14 @@ export class DefaultPermissionChecker implements PermissionChecker {
     ) {
       return "bash";
     }
-    if (lowerName.includes("edit") || lowerName.includes("write") || lowerName.includes("create")) {
+    if (EDIT_OPERATIONS.has(lowerName)) {
       return "edit";
     }
     if (
       lowerName.startsWith("network:") ||
       lowerName === "web_search" ||
+      lowerName === "search_tool" ||
+      lowerName === "doc_lookup" ||
       lowerName.includes("fetch") ||
       lowerName.includes("http") ||
       lowerName.includes("browser")
@@ -453,8 +560,18 @@ export class DefaultPermissionChecker implements PermissionChecker {
       return "bash";
     }
 
-    // Default to edit
-    return "edit";
+    // These builtins retain their own scope checks during execution.
+    if (
+      [
+        "delegate_agent",
+        "ask_followup_question",
+        "attempt_completion",
+        "skill",
+        "switch_workspace",
+      ].includes(lowerName)
+    )
+      return "edit";
+    return "other";
   }
 
   /**
@@ -474,15 +591,22 @@ export class DefaultPermissionChecker implements PermissionChecker {
 
     switch (permissionType) {
       case "bash":
-        if (toolName.startsWith("git_"))
-          return ["git_status", "git_log", "git_diff"].includes(toolName)
-            ? `git ${toolName.slice(4)}`
-            : undefined;
+        if (toolName.startsWith("git_")) {
+          if (
+            toolName === "git_branch" &&
+            p.action === "create" &&
+            typeof p.name === "string" &&
+            /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(p.name)
+          )
+            return `git branch ${p.name}`;
+          return undefined;
+        }
         // Use command for pattern
         if (typeof p.command === "string") {
           return p.command;
         }
         break;
+      case "read":
       case "edit":
       case "external_directory":
       case "delete":
@@ -511,9 +635,13 @@ export class DefaultPermissionChecker implements PermissionChecker {
   #checkDanger(
     toolName: string,
     params: unknown,
-    permissionType: PermissionType
+    permissionType: PermissionType,
+    context: ToolContext,
+    pattern?: string
   ): PermissionResolutionResult | null {
     if (
+      permissionType === "read" ||
+      permissionType === "other" ||
       permissionType === "edit" ||
       permissionType === "delete" ||
       permissionType === "external_directory"
@@ -524,29 +652,47 @@ export class DefaultPermissionChecker implements PermissionChecker {
         p.filePath,
         p.source,
         p.destination,
+        ...(permissionType === "read" ? [p.cwd] : []),
         ...(Array.isArray(p.paths) ? p.paths : []),
       ];
       const operation =
-        permissionType === "delete" ? "delete" : toolName.startsWith("read") ? "read" : "write";
+        permissionType === "delete"
+          ? "delete"
+          : permissionType === "read" || permissionType === "external_directory"
+            ? "read"
+            : "write";
       for (const path of paths) {
         if (typeof path !== "string") continue;
         const result = this.#dangerDetector.checkFile(path, { operation });
         if (result.isDangerous)
           return { decision: "deny", source: "danger", reason: result.reason, cached: false };
+        if (permissionType === "read") {
+          const resolved = isWithinWorkingDirSecureSync(path, context.workingDir);
+          const externalApproval =
+            toolName === "read_file" && isAbsolute(path) && context.approveExternalRead;
+          if (!resolved.safe && !externalApproval) {
+            return {
+              decision: "deny",
+              source: "danger",
+              reason: "Read is outside the workspace",
+              cached: false,
+            };
+          }
+          const target = this.#dangerDetector.checkFile(resolved.realPath, { operation });
+          if (target.isDangerous)
+            return { decision: "deny", source: "danger", reason: target.reason, cached: false };
+        }
       }
     }
     if (permissionType !== "bash") {
       return null;
     }
 
-    const p = params as Record<string, unknown>;
-    const command = typeof p?.command === "string" ? p.command : undefined;
-
-    if (!command) {
+    if (!pattern) {
       return null;
     }
 
-    const dangerResult = this.#dangerDetector.checkCommand(command);
+    const dangerResult = this.#dangerDetector.checkCommand(pattern);
 
     if (dangerResult.isDangerous && dangerResult.severity === "critical") {
       return {
@@ -596,7 +742,11 @@ export class DefaultPermissionChecker implements PermissionChecker {
   /**
    * Resolve permission from config.
    */
-  #resolveFromConfig(permissionType: PermissionType, pattern?: string): PermissionResolutionResult {
+  #resolveFromConfig(
+    permissionType: PermissionType,
+    pattern: string | undefined,
+    inspection?: string
+  ): PermissionResolutionResult {
     const config = this.#trustManager.getEffectiveConfig();
     let patternPermission: PatternPermission | undefined;
     if (permissionType === "mcp" && pattern) {
@@ -606,6 +756,15 @@ export class DefaultPermissionChecker implements PermissionChecker {
         typeof serverRule === "object" && tool
           ? Wildcard.resolvePermission(tool, serverRule)
           : serverRule || undefined;
+    } else if (permissionType === "other") {
+      patternPermission = config.edit === "deny" ? "deny" : "ask";
+    } else if (permissionType === "read" && inspection) {
+      // Operator-defined shell restrictions also apply to typed inspection tools.
+      const shell = this.#trustManager.configuredPermissions?.bash;
+      const rule =
+        typeof shell === "object" ? Wildcard.resolvePermission(inspection, shell) : shell;
+      patternPermission =
+        rule === "deny" || config.read === "deny" ? "deny" : rule === "ask" ? "ask" : config.read;
     } else if (permissionType === "external_directory") {
       patternPermission = config.external_directory === "deny" ? "deny" : "ask";
     } else if (permissionType === "delete") {
