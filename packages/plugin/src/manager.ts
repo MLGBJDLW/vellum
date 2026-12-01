@@ -566,7 +566,10 @@ export class PluginManager {
     const allResults: HookResult[] = [];
 
     for (const plugin of this.getPlugins()) {
-      if (!plugin.hooks || plugin.hooks.length === 0) {
+      if (
+        !plugin.hooks?.length ||
+        !this.trustManager.hasCapability(plugin.manifest.name, "execute-hooks")
+      ) {
         continue;
       }
 

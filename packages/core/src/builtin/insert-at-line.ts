@@ -110,7 +110,8 @@ export const insertAtLineTool = defineTool({
     try {
       // Read the file
       const content = await readFile(resolvedPath, { encoding: "utf-8" });
-      const lines = content.split("\n");
+      const eol = content.includes("\r\n") ? "\r\n" : "\n";
+      const lines = content.split(/\r?\n/);
       const originalLineCount = lines.length;
 
       // Validate line number
@@ -121,7 +122,7 @@ export const insertAtLineTool = defineTool({
       }
 
       // Split content into lines
-      const newLines = input.content.split("\n");
+      const newLines = input.content.split(/\r?\n/);
       const linesInserted = newLines.length;
 
       // Calculate insertion index (0-based)
@@ -144,7 +145,7 @@ export const insertAtLineTool = defineTool({
       // Insert the new lines
       lines.splice(insertIdx, 0, ...newLines);
 
-      const newContent = lines.join("\n");
+      const newContent = lines.join(eol);
       const newLineCount = lines.length;
 
       // Write the modified content

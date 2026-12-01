@@ -7,7 +7,7 @@ import { z } from "zod";
 import { ErrorCode, VellumError } from "../../errors/types.js";
 import { defineTool, fail, ok, type ToolResult } from "../../types/tool.js";
 import { gitStashEmptyError } from "./errors.js";
-import { createGitOps } from "./utils.js";
+import { createGitOps, resolveGitDirectory } from "./utils.js";
 
 // =============================================================================
 // Stash Schemas and Types
@@ -149,7 +149,9 @@ export const gitStashTool = defineTool({
   },
 
   async execute(input, ctx): Promise<ToolResult<GitStashResult>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
 
     try {
@@ -347,7 +349,9 @@ export function createGitStashTool(gitOpsFactory: typeof createGitOps = createGi
     },
 
     async execute(input, ctx): Promise<ToolResult<GitStashResult>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
 
       try {

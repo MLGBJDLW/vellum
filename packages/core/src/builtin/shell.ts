@@ -11,7 +11,13 @@ import { z } from "zod";
 
 import { CONFIG_DEFAULTS } from "../config/defaults.js";
 import { defineTool, fail, ok } from "../types/index.js";
-import { detectShell, executeShell, getSandboxOptions, type ShellResult } from "./utils/index.js";
+import {
+  detectShell,
+  executeShell,
+  getSandboxOptions,
+  type ShellResult,
+  validatePath,
+} from "./utils/index.js";
 
 /** No default deadline; commands remain cancellable. */
 const DEFAULT_TIMEOUT = CONFIG_DEFAULTS.timeouts.shell;
@@ -109,7 +115,9 @@ export const shellTool = defineTool({
     const { shell } = detectShell();
 
     // Determine working directory
-    const workingDir = input.cwd ?? ctx.workingDir;
+    const directory = validatePath(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid shell working directory");
+    const workingDir = directory.sanitizedPath;
 
     try {
       const sandboxOptions = getSandboxOptions(ctx);

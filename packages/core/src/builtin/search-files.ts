@@ -211,15 +211,17 @@ export const searchFilesTool = defineTool({
       }
 
       // Convert facade matches to tool output format
-      const matches: SearchMatch[] = result.matches.map((m) => ({
-        file: m.file,
-        line: m.line,
-        column: m.column,
-        match: m.content,
-        context: m.context
-          ? [...m.context.before, m.content, ...m.context.after].join("\n")
-          : m.content,
-      }));
+      const matches: SearchMatch[] = result.matches
+        .filter((m) => validatePath(m.file, resolvedPath).valid)
+        .map((m) => ({
+          file: m.file,
+          line: m.line,
+          column: m.column,
+          match: m.content,
+          context: m.context
+            ? [...m.context.before, m.content, ...m.context.after].join("\n")
+            : m.content,
+        }));
 
       return ok({
         pattern: input.pattern,

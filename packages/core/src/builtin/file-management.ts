@@ -8,12 +8,13 @@
  */
 
 import type { Stats } from "node:fs";
-import { cp, mkdir, rename, rm, stat } from "node:fs/promises";
+import { cp, lstat, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
 
 import { defineTool, fail, ok } from "../types/index.js";
 import { validatePath } from "./utils/index.js";
+import { validateMutableEntry } from "./utils/path-security.js";
 
 // =============================================================================
 // move_file Tool
@@ -68,13 +69,13 @@ export const moveFileTool = defineTool({
     }
 
     // Validate source path
-    const sourceResult = validatePath(input.source, ctx.workingDir);
+    const sourceResult = validateMutableEntry(input.source, ctx.workingDir);
     if (!sourceResult.valid) {
       return fail(sourceResult.error ?? "Source path traversal not allowed");
     }
 
     // Validate destination path
-    const destResult = validatePath(input.destination, ctx.workingDir);
+    const destResult = validateMutableEntry(input.destination, ctx.workingDir);
     if (!destResult.valid) {
       return fail(destResult.error ?? "Destination path traversal not allowed");
     }
@@ -97,7 +98,7 @@ export const moveFileTool = defineTool({
     try {
       // Check if source exists
       try {
-        await stat(sourcePath);
+        await lstat(sourcePath);
       } catch {
         return fail(`Source does not exist: ${input.source}`);
       }
@@ -105,7 +106,7 @@ export const moveFileTool = defineTool({
       // Check if destination exists
       let overwritten = false;
       try {
-        await stat(destPath);
+        await lstat(destPath);
         if (!input.overwrite) {
           return fail(
             `Destination already exists: ${input.destination}. Use overwrite: true to replace.`
@@ -136,7 +137,11 @@ export const moveFileTool = defineTool({
         if (nodeError.code === "EXDEV") {
           // Cross-device move - need to copy then delete
           try {
-            await cp(sourcePath, destPath, { recursive: true });
+            await cp(sourcePath, destPath, {
+              recursive: true,
+              verbatimSymlinks: true,
+              force: input.overwrite,
+            });
             await rm(sourcePath, { recursive: true, force: true });
             return ok({
               source: sourcePath,
@@ -352,7 +357,7 @@ export const deleteFileTool = defineTool({
     }
 
     // Validate path
-    const pathResult = validatePath(input.path, ctx.workingDir);
+    const pathResult = validateMutableEntry(input.path, ctx.workingDir);
     if (!pathResult.valid) {
       return fail(pathResult.error ?? "Path traversal not allowed");
     }
@@ -370,7 +375,7 @@ export const deleteFileTool = defineTool({
       let existed = true;
       let targetStats: Stats | undefined;
       try {
-        targetStats = await stat(targetPath);
+        targetStats = await lstat(targetPath);
       } catch {
         existed = false;
         if (!input.force) {

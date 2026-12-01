@@ -136,6 +136,7 @@ export class TrustedFoldersManager {
    */
   #normalizePath(inputPath: string): string {
     // Resolve to absolute path and normalize
-    return normalize(resolve(inputPath));
+    const resolved = normalize(resolve(inputPath));
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
   }
 }

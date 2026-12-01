@@ -6,6 +6,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TrustManager } from "../../config/trust-manager.js";
 import { SkillDiscovery } from "../discovery.js";
 import { SkillLoader } from "../loader.js";
 import { SkillManager } from "../manager.js";
@@ -203,6 +204,7 @@ describe("Skill System Integration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(os.homedir).mockReturnValue(HOME_DIR);
+    vi.spyOn(TrustManager.prototype, "isTrusted").mockReturnValue(true);
   });
 
   afterEach(() => {

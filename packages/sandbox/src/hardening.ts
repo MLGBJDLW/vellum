@@ -150,12 +150,13 @@ export function sanitizeEnvironment(
     }
 
     // Always block explicit high-risk variables
-    if (BLOCKED_NAMES.has(key)) {
+    const systemKey = process.platform === "win32" ? key.toUpperCase() : key;
+    if (BLOCKED_NAMES.has(systemKey)) {
       continue;
     }
 
     // Whitelist takes precedence over name pattern filtering
-    if (ALLOWED_NAMES.has(key)) {
+    if (ALLOWED_NAMES.has(systemKey)) {
       // Still check value for sensitive data even for whitelisted names
       if (!isSensitiveValue(value)) {
         sanitized[key] = value;

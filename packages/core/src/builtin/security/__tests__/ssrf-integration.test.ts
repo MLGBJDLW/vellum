@@ -544,12 +544,12 @@ describe("SSRF Protection Integration", () => {
       expect(result.valid).toBe(false);
     });
 
-    it("should validate URL with authentication credentials", async () => {
+    it("rejects credentials embedded in public URLs", async () => {
       mockedLookup.mockResolvedValue([{ address: "8.8.8.8", family: 4 }]);
 
       const result = await validateUrlWithDNS("https://user:pass@example.com/api");
 
-      expect(result.valid).toBe(true);
+      expect(result.valid).toBe(false);
     });
 
     it("should handle URL with fragment", async () => {

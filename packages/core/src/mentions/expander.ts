@@ -12,6 +12,10 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fetchWithPool, type Mention, parseMentions } from "@vellum/shared";
 import { simpleGit } from "simple-git";
+import { validateUrlWithDNS } from "../builtin/security/url-validator.js";
+import { validatePath } from "../builtin/utils/path-security.js";
+import { readBoundedBody } from "../builtin/web/http.js";
+import { DEFAULT_PROTECTED_PATTERNS } from "../permission/protected-files.js";
 import {
   DEFAULT_EXPANSION_OPTIONS,
   type MentionExpansion,
@@ -81,7 +85,9 @@ function resolvePath(inputPath: string, cwd: string): string {
     const home = process.env.HOME || process.env.USERPROFILE || "";
     inputPath = path.join(home, inputPath.slice(1));
   }
-  return path.resolve(cwd, inputPath);
+  const checked = validatePath(inputPath, cwd);
+  if (!checked.valid) throw new Error(checked.error);
+  return checked.sanitizedPath;
 }
 
 /**
@@ -211,7 +217,11 @@ const handleFolderMention: MentionHandler = async (mention, context, options) =>
 
       for (const item of items) {
         if (entries.length >= maxFiles) break;
-        if (shouldSkipItem(item.name)) continue;
+        if (
+          shouldSkipItem(item.name) ||
+          !validatePath(path.join(dir, item.name), context.cwd).valid
+        )
+          continue;
 
         const isDir = item.isDirectory();
         const displayName = isDir ? `${item.name}/` : item.name;
@@ -275,23 +285,34 @@ const handleUrlMention: MentionHandler = async (mention, _context, options) => {
     const timeoutId = setTimeout(() => controller.abort(), options.urlTimeout);
 
     try {
-      const response = await fetchWithPool(url, {
-        signal: controller.signal,
-        redirect: options.followRedirects ? "follow" : "manual",
-        headers: {
-          "User-Agent": "Vellum-AI-Assistant/1.0",
-          Accept: "text/html,text/plain,application/json,*/*",
-        },
-      });
-
-      clearTimeout(timeoutId);
-
+      let current = url;
+      let response: Response;
+      for (let hop = 0; ; hop++) {
+        controller.signal.throwIfAborted();
+        const target = await validateUrlWithDNS(current, { timeout: options.urlTimeout });
+        if (!target.valid) throw new Error(target.error ?? "URL unavailable");
+        response = await fetchWithPool(current, {
+          signal: controller.signal,
+          resolvedIPs: target.resolvedIPs,
+          redirect: "manual",
+          headers: {
+            "User-Agent": "Vellum-AI-Assistant/1.0",
+            Accept: "text/html,text/plain,application/json",
+          },
+        });
+        if (![301, 302, 303, 307, 308].includes(response.status)) break;
+        await response.body?.cancel();
+        const next = response.headers.get("location");
+        if (!options.followRedirects || !next || hop >= 5)
+          throw new Error("URL redirect unavailable");
+        current = new URL(next, current).href;
+      }
       if (!response.ok) {
+        await response.body?.cancel();
         return failedExpansion(mention, `HTTP ${response.status}: ${response.statusText}`);
       }
-
       const contentType = response.headers.get("content-type") || "text/plain";
-      const text = await response.text();
+      const text = await readBoundedBody(response, options.maxFileSize, controller.signal);
 
       // Truncate if needed
       const { content, truncated, originalSize } = truncateContent(text, options.maxContentLength);
@@ -309,9 +330,8 @@ const handleUrlMention: MentionHandler = async (mention, _context, options) => {
         : undefined;
 
       return successExpansion(mention, formattedContent, metadata);
-    } catch (error) {
+    } finally {
       clearTimeout(timeoutId);
-      throw error;
     }
   } catch (error) {
     const err = error as Error;
@@ -340,9 +360,15 @@ const handleGitDiffMention: MentionHandler = async (mention, context, options) =
     const git = simpleGit(gitRoot);
 
     // Get staged and unstaged changes
+    const pathspec = [
+      "--",
+      ".",
+      ...DEFAULT_PROTECTED_PATTERNS.map((pattern) => `:(exclude,icase,glob)**/${pattern}`),
+    ];
+    const diffOptions = ["--no-ext-diff", "--no-textconv", ...pathspec];
     const [stagedDiff, unstagedDiff, status] = await Promise.all([
-      git.diff(["--cached"]),
-      git.diff(),
+      git.diff(["--cached", ...diffOptions]),
+      git.diff(diffOptions),
       git.status(),
     ]);
 
@@ -358,8 +384,9 @@ const handleGitDiffMention: MentionHandler = async (mention, context, options) =
     }
 
     // Add untracked files
-    if (status.not_added.length > 0) {
-      parts.push(`=== Untracked Files ===\n${status.not_added.join("\n")}`);
+    const untracked = status.not_added.filter((name) => validatePath(name, gitRoot).valid);
+    if (untracked.length > 0) {
+      parts.push(`=== Untracked Files ===\n${untracked.join("\n")}`);
     }
 
     if (parts.length === 0) {
@@ -389,244 +416,33 @@ const handleGitDiffMention: MentionHandler = async (mention, context, options) =
   }
 };
 
-/**
- * Run TypeScript type checking to detect problems.
- */
-async function detectTypeScriptProblems(cwd: string): Promise<string[]> {
-  const { exec } = await import("node:child_process");
-  const { promisify } = await import("node:util");
-  const execAsync = promisify(exec);
-
-  try {
-    // Run tsc with --noEmit to check for errors without emitting files
-    const { stdout, stderr } = await execAsync("npx tsc --noEmit --pretty false 2>&1", {
-      cwd,
-      timeout: 60000, // 60 seconds timeout
-      maxBuffer: 10 * 1024 * 1024, // 10MB buffer
-    });
-
-    const output = stdout || stderr || "";
-    // Parse TypeScript error lines (format: file(line,col): error TSxxxx: message)
-    const errorPattern = /^(.+?)\((\d+),(\d+)\):\s*(error|warning)\s+(TS\d+):\s*(.+)$/gm;
-    const errors: string[] = [];
-
-    let match = errorPattern.exec(output);
-    while (match !== null) {
-      const [, file, line, col, severity, code, message] = match;
-      errors.push(`${file}:${line}:${col} ${severity} ${code}: ${message}`);
-      match = errorPattern.exec(output);
-    }
-
-    return errors;
-  } catch (error) {
-    const err = error as Error & { stdout?: string; stderr?: string };
-    // tsc exits with non-zero when there are errors, which causes exec to reject
-    const output = err.stdout || err.stderr || "";
-    const errorPattern = /^(.+?)\((\d+),(\d+)\):\s*(error|warning)\s+(TS\d+):\s*(.+)$/gm;
-    const errors: string[] = [];
-
-    let match = errorPattern.exec(output);
-    while (match !== null) {
-      const [, file, line, col, severity, code, message] = match;
-      errors.push(`${file}:${line}:${col} ${severity} ${code}: ${message}`);
-      match = errorPattern.exec(output);
-    }
-
-    return errors;
-  }
-}
-
-/**
- * Run ESLint to detect problems.
- */
-async function detectEslintProblems(cwd: string): Promise<string[]> {
-  const { exec } = await import("node:child_process");
-  const { promisify } = await import("node:util");
-  const execAsync = promisify(exec);
-
-  try {
-    const { stdout } = await execAsync("npx eslint . --format compact 2>&1", {
-      cwd,
-      timeout: 60000,
-      maxBuffer: 10 * 1024 * 1024,
-    });
-
-    if (!stdout.trim()) return [];
-
-    // Parse ESLint compact format: file: line:col: message [severity/rule]
-    const lines = stdout.split("\n").filter((line) => line.includes(": line "));
-    return lines.slice(0, 50); // Limit to 50 errors
-  } catch (error) {
-    const err = error as Error & { stdout?: string };
-    if (err.stdout) {
-      const lines = err.stdout.split("\n").filter((line) => line.includes(": line "));
-      return lines.slice(0, 50);
-    }
-    return [];
-  }
-}
-
-/**
- * Handle @problems mentions - get LSP diagnostics or run linters.
- */
 const handleProblemsMention: MentionHandler = async (mention, context, options) => {
-  // First, try the injected getProblems function (LSP integration)
-  if (context.getProblems) {
-    try {
-      const problems = await context.getProblems();
-      const content = `--- @problems ---\n${problems || "No problems found."}`;
-      return successExpansion(mention, content);
-    } catch (error) {
-      const err = error as Error;
-      return failedExpansion(mention, `Failed to get problems: ${err.message}`);
-    }
-  }
-
-  // Fallback: Run TypeScript and ESLint to detect problems
   try {
-    const allProblems: string[] = [];
-
-    // Try TypeScript first
-    const tsProblems = await detectTypeScriptProblems(context.cwd);
-    if (tsProblems.length > 0) {
-      allProblems.push("=== TypeScript Errors ===", ...tsProblems);
-    }
-
-    // Try ESLint
-    const eslintProblems = await detectEslintProblems(context.cwd);
-    if (eslintProblems.length > 0) {
-      if (allProblems.length > 0) allProblems.push("");
-      allProblems.push("=== ESLint Problems ===", ...eslintProblems);
-    }
-
-    if (allProblems.length === 0) {
-      return successExpansion(mention, "--- @problems ---\nNo problems found.");
-    }
-
-    // Truncate if needed
-    const content = `--- @problems ---\n${allProblems.join("\n")}`;
-    const { content: truncatedContent, truncated } = truncateContent(
-      content,
+    const problems = await context.getProblems?.();
+    const { content, truncated } = truncateContent(
+      `--- @problems ---\n${problems ?? "No diagnostics available for this session."}`,
       options.maxContentLength
     );
-
-    return successExpansion(mention, truncatedContent, {
-      truncated,
-      lineCount: allProblems.length,
-    });
+    return successExpansion(
+      mention,
+      problems === "" ? "--- @problems ---\nNo problems found." : content,
+      { truncated }
+    );
   } catch (error) {
-    const err = error as Error;
-    return failedExpansion(mention, `Failed to detect problems: ${err.message}`);
+    return failedExpansion(mention, `Failed to get problems: ${(error as Error).message}`);
   }
 };
 
-/**
- * Get recent shell history.
- */
-async function getShellHistory(_cwd: string): Promise<string | null> {
-  const os = await import("node:os");
-  const homeDir = os.homedir();
-  const shell = process.env.SHELL || "";
-
-  // Determine history file based on shell
-  let historyFile: string;
-  if (shell.includes("zsh")) {
-    historyFile = path.join(homeDir, ".zsh_history");
-  } else if (shell.includes("fish")) {
-    historyFile = path.join(homeDir, ".local", "share", "fish", "fish_history");
-  } else if (process.platform === "win32") {
-    // PowerShell history location
-    historyFile = path.join(
-      homeDir,
-      "AppData",
-      "Roaming",
-      "Microsoft",
-      "Windows",
-      "PowerShell",
-      "PSReadLine",
-      "ConsoleHost_history.txt"
-    );
-  } else {
-    historyFile = path.join(homeDir, ".bash_history");
-  }
-
-  try {
-    const content = await fs.readFile(historyFile, "utf-8");
-    const lines = content.split("\n").filter(Boolean);
-    // Return last 30 commands
-    return lines.slice(-30).join("\n");
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Check for Vellum's terminal output log.
- */
-async function getVellumTerminalOutput(cwd: string): Promise<string | null> {
-  const vellumLogPath = path.join(cwd, ".vellum", "terminal.log");
-
-  try {
-    const content = await fs.readFile(vellumLogPath, "utf-8");
-    const lines = content.split("\n");
-    // Return last 100 lines
-    return lines.slice(-100).join("\n");
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Handle @terminal mentions - get terminal output.
- */
 const handleTerminalMention: MentionHandler = async (mention, context, options) => {
-  // First, try the injected getTerminalOutput function
-  if (context.getTerminalOutput) {
-    try {
-      const output = await context.getTerminalOutput();
-      const content = `--- @terminal ---\n${output || "No terminal output available."}`;
-      return successExpansion(mention, content);
-    } catch (error) {
-      const err = error as Error;
-      return failedExpansion(mention, `Failed to get terminal output: ${err.message}`);
-    }
-  }
-
-  // Fallback: Try to get terminal output from various sources
   try {
-    // First, try Vellum's own terminal log
-    const vellumOutput = await getVellumTerminalOutput(context.cwd);
-    if (vellumOutput) {
-      const content = `--- @terminal (Vellum log) ---\n${vellumOutput}`;
-      const { content: truncatedContent, truncated } = truncateContent(
-        content,
-        options.maxContentLength
-      );
-      return successExpansion(mention, truncatedContent, {
-        truncated,
-      });
-    }
-
-    // Second, try shell history
-    const shellHistory = await getShellHistory(context.cwd);
-    if (shellHistory) {
-      const content = `--- @terminal (shell history) ---\n${shellHistory}`;
-      const { content: truncatedContent, truncated } = truncateContent(
-        content,
-        options.maxContentLength
-      );
-      return successExpansion(mention, truncatedContent, {
-        truncated,
-      });
-    }
-
-    return successExpansion(
-      mention,
-      "--- @terminal ---\nNo terminal output available. Run some commands first."
+    const output = await context.getTerminalOutput?.();
+    const { content, truncated } = truncateContent(
+      `--- @terminal ---\n${output || "No terminal output available."}`,
+      options.maxContentLength
     );
+    return successExpansion(mention, content, { truncated });
   } catch (error) {
-    const err = error as Error;
-    return failedExpansion(mention, `Failed to get terminal output: ${err.message}`);
+    return failedExpansion(mention, `Failed to get terminal output: ${(error as Error).message}`);
   }
 };
 
@@ -698,16 +514,25 @@ async function searchWithRipgrep(
   cwd: string,
   maxResults: number
 ): Promise<CodebaseMatch[] | null> {
-  const { exec } = await import("node:child_process");
+  const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
-  const execAsync = promisify(exec);
+  const execAsync = promisify(execFile);
 
   try {
-    // Check if ripgrep is available
-    await execAsync("rg --version", { cwd });
-
     const { stdout } = await execAsync(
-      `rg --json --max-count ${maxResults} --context 2 --ignore-case ${JSON.stringify(query)}`,
+      "rg",
+      [
+        "--json",
+        "--fixed-strings",
+        "--max-count",
+        String(maxResults),
+        "--ignore-case",
+        "--no-follow",
+        ...DEFAULT_PROTECTED_PATTERNS.flatMap((pattern) => ["--iglob", `!${pattern}`]),
+        "--",
+        query,
+        ".",
+      ],
       {
         cwd,
         timeout: 30000,
@@ -723,7 +548,12 @@ async function searchWithRipgrep(
     for (const line of lines) {
       try {
         const parsed = JSON.parse(line);
-        if (parsed.type === "match" && parsed.data) {
+        if (matches.length >= maxResults) break;
+        if (
+          parsed.type === "match" &&
+          parsed.data &&
+          validatePath(parsed.data.path?.text ?? "", cwd).valid
+        ) {
           matches.push({
             file: parsed.data.path?.text || "",
             line: parsed.data.line_number || 0,
@@ -799,6 +629,7 @@ async function searchWithFileScanning(
     if (shouldSkipPath(entry.name)) return;
 
     const fullPath = path.join(dir, entry.name);
+    if (!validatePath(fullPath, cwd).valid) return;
 
     if (entry.isDirectory()) {
       await scanDirectory(fullPath, depth + 1);

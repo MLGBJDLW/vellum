@@ -3,12 +3,11 @@
 // ============================================
 
 import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
 
 import { z } from "zod";
 
 import { defineTool, fail, ok, type ToolContext, type ToolResult } from "../../types/tool.js";
-import { createGitOps } from "./utils.js";
+import { createGitOps, resolveGitDirectory } from "./utils.js";
 
 // =============================================================================
 // Common Types
@@ -183,7 +182,9 @@ export const gitConflictInfoTool = defineTool({
   category: "git",
 
   async execute(input, ctx): Promise<ToolResult<GitConflictInfoResult>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
     // Get list of conflicted files
     const statusResult = await git.exec(["status", "--porcelain"], { signal: ctx.abortSignal });
@@ -209,7 +210,9 @@ export const gitConflictInfoTool = defineTool({
 
     for (const filePath of conflictedPaths) {
       try {
-        const fullPath = resolve(cwd, filePath);
+        const entry = resolveGitDirectory(filePath, cwd);
+        if (!entry.valid) throw new Error(entry.error);
+        const fullPath = entry.sanitizedPath;
         const content = await readFile(fullPath, "utf-8");
         const { markers, oursContent, theirsContent } = extractConflictMarkers(content);
 
@@ -258,9 +261,13 @@ export const gitResolveConflictTool = defineTool({
   },
 
   async execute(input, ctx): Promise<ToolResult<GitResolveConflictResult>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
 
+    const entry = resolveGitDirectory(input.path, cwd);
+    if (!entry.valid) return fail(entry.error ?? "Invalid conflict path");
     // Validate content is provided for content strategy
     if (input.strategy === "content" && !input.content) {
       return fail("Content is required when using 'content' strategy");
@@ -271,7 +278,7 @@ export const gitResolveConflictTool = defineTool({
     switch (input.strategy) {
       case "ours": {
         // Use our version
-        const checkoutResult = await git.exec(["checkout", "--ours", input.path], {
+        const checkoutResult = await git.exec(["checkout", "--ours", "--", input.path], {
           signal: ctx.abortSignal,
         });
 
@@ -283,7 +290,7 @@ export const gitResolveConflictTool = defineTool({
 
       case "theirs": {
         // Use their version
-        const checkoutResult = await git.exec(["checkout", "--theirs", input.path], {
+        const checkoutResult = await git.exec(["checkout", "--theirs", "--", input.path], {
           signal: ctx.abortSignal,
         });
 
@@ -295,14 +302,14 @@ export const gitResolveConflictTool = defineTool({
 
       case "content": {
         // Write custom content
-        const fullPath = resolve(cwd, input.path);
+        const fullPath = entry.sanitizedPath;
         await writeFile(fullPath, input.content ?? "", "utf-8");
         break;
       }
     }
 
     // Stage the resolved file
-    const addResult = await git.exec(["add", input.path], { signal: ctx.abortSignal });
+    const addResult = await git.exec(["add", "--", input.path], { signal: ctx.abortSignal });
 
     if (addResult.exitCode !== 0) {
       return fail(`Failed to stage resolved file: ${addResult.stderr}`);
@@ -343,7 +350,9 @@ export function createGitConflictInfoTool(
     category: "git",
 
     async execute(input, ctx): Promise<ToolResult<GitConflictInfoResult>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
       const statusResult = await git.exec(["status", "--porcelain"], { signal: ctx.abortSignal });
 
@@ -367,7 +376,9 @@ export function createGitConflictInfoTool(
 
       for (const filePath of conflictedPaths) {
         try {
-          const fullPath = resolve(cwd, filePath);
+          const entry = resolveGitDirectory(filePath, cwd);
+          if (!entry.valid) throw new Error(entry.error);
+          const fullPath = entry.sanitizedPath;
           const content = await fsOps.readFile(fullPath, "utf-8");
           const { markers, oursContent, theirsContent } = extractConflictMarkers(content as string);
 
@@ -418,9 +429,13 @@ export function createGitResolveConflictTool(
     },
 
     async execute(input, ctx): Promise<ToolResult<GitResolveConflictResult>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
 
+      const entry = resolveGitDirectory(input.path, cwd);
+      if (!entry.valid) return fail(entry.error ?? "Invalid conflict path");
       if (input.strategy === "content" && !input.content) {
         return fail("Content is required when using 'content' strategy");
       }
@@ -428,7 +443,7 @@ export function createGitResolveConflictTool(
 
       switch (input.strategy) {
         case "ours": {
-          const checkoutResult = await git.exec(["checkout", "--ours", input.path], {
+          const checkoutResult = await git.exec(["checkout", "--ours", "--", input.path], {
             signal: ctx.abortSignal,
           });
 
@@ -439,7 +454,7 @@ export function createGitResolveConflictTool(
         }
 
         case "theirs": {
-          const checkoutResult = await git.exec(["checkout", "--theirs", input.path], {
+          const checkoutResult = await git.exec(["checkout", "--theirs", "--", input.path], {
             signal: ctx.abortSignal,
           });
 
@@ -450,13 +465,13 @@ export function createGitResolveConflictTool(
         }
 
         case "content": {
-          const fullPath = resolve(cwd, input.path);
+          const fullPath = entry.sanitizedPath;
           await fsOps.writeFile(fullPath, input.content ?? "", "utf-8");
           break;
         }
       }
 
-      const addResult = await git.exec(["add", input.path], { signal: ctx.abortSignal });
+      const addResult = await git.exec(["add", "--", input.path], { signal: ctx.abortSignal });
 
       if (addResult.exitCode !== 0) {
         return fail(`Failed to stage resolved file: ${addResult.stderr}`);

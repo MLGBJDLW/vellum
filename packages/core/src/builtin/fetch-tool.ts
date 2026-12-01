@@ -134,7 +134,7 @@ async function validateTarget(
   url: URL,
   signal: AbortSignal,
   remaining: () => number
-): Promise<void> {
+): Promise<string[]> {
   signal.throwIfAborted();
   if (isCloudMetadata(url).isMetadata) throw new FetchToolError("Cloud metadata URLs are blocked");
   const validation = await waitFor(
@@ -145,6 +145,7 @@ async function validateTarget(
     throw new FetchToolError("URL is private, internal, or could not be resolved safely");
   }
   signal.throwIfAborted();
+  return validation.resolvedIPs;
 }
 
 function decodeHtml(text: string): string {
@@ -216,8 +217,9 @@ async function fetchDirect(
     if (hop > 0) {
       await requirePermission(ctx, current.toString(), signal);
     }
-    await validateTarget(current, signal, remaining);
+    const resolvedIPs = await validateTarget(current, signal, remaining);
     const response = await requestWeb(current.toString(), {
+      resolvedIPs,
       signal,
       timeoutMs: remaining(),
       maxBytes: MAX_BODY_BYTES,

@@ -10,8 +10,8 @@
 import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
-
 import { IgnoreManager } from "../context/ignore-manager.js";
+import { ProtectedFilesManager } from "../permission/protected-files.js";
 import { defineTool, fail, ok } from "../types/index.js";
 import { validatePath } from "./utils/index.js";
 
@@ -415,6 +415,8 @@ async function searchFile(
   }
 }
 
+const protectedFiles = new ProtectedFilesManager();
+
 /**
  * Recursively search directory
  */
@@ -447,7 +449,7 @@ async function searchDirectory(
       return;
     }
 
-    if (shouldIgnore(name)) {
+    if (shouldIgnore(name) || protectedFiles.isProtected(name)) {
       continue;
     }
 
@@ -458,7 +460,7 @@ async function searchDirectory(
       const stats = await lstat(entryPath);
       if (
         ignore.isIgnored(
-          relative(workspace, entryPath).replaceAll("\\\\", "/") + (stats.isDirectory() ? "/" : "")
+          relative(workspace, entryPath).replaceAll("\\", "/") + (stats.isDirectory() ? "/" : "")
         )
       )
         continue;

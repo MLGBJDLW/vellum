@@ -106,6 +106,8 @@ function validateEdits(edits: EditOperation[], totalLines: number): string | nul
 
     if (edit.type === "replace" || edit.type === "delete") {
       const endLine = edit.endLine ?? edit.startLine;
+      if (endLine > totalLines)
+        return `Edit ${i + 1}: endLine exceeds file length (${totalLines} lines)`;
       if (endLine < edit.startLine) {
         return `Edit ${i + 1}: endLine (${endLine}) cannot be less than startLine (${edit.startLine})`;
       }
@@ -119,6 +121,12 @@ function validateEdits(edits: EditOperation[], totalLines: number): string | nul
     }
   }
 
+  const sorted = [...edits].sort((a, b) => a.startLine - b.startLine);
+  let previousEnd = 0;
+  for (const edit of sorted) {
+    if (edit.startLine <= previousEnd) return `Overlapping edits at line ${edit.startLine}`;
+    previousEnd = edit.type === "insert" ? edit.startLine : (edit.endLine ?? edit.startLine);
+  }
   return null;
 }
 

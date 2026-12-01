@@ -1,141 +1,45 @@
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 
-/**
- * IPv4 private/reserved ranges to block
- * @see RFC 1918, RFC 5735, RFC 6598
- */
-type IPv4PrefixRange = { type: "prefix"; prefix: string; mask: number };
-type IPv4StartEndRange = { type: "range"; start: string; end: string };
-type IPv4ExactMatch = { type: "exact"; exact: string };
-type IPv4Range = IPv4PrefixRange | IPv4StartEndRange | IPv4ExactMatch;
+// BlockList compares numeric addresses, including IPv4-mapped forms.
+const blockedAddresses = new BlockList();
+for (const [address, prefix] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
+  ["224.0.0.0", 4],
+  ["240.0.0.0", 4],
+] as const)
+  blockedAddresses.addSubnet(address, prefix, "ipv4");
+blockedAddresses.addAddress("168.63.129.16", "ipv4");
+for (const [address, prefix] of [
+  ["::", 96],
+  ["64:ff9b::", 96],
+  ["64:ff9b:1::", 48],
+  ["100::", 64],
+  ["2001::", 32],
+  ["2001:db8::", 32],
+  ["2002::", 16],
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["fec0::", 10],
+  ["ff00::", 8],
+] as const)
+  blockedAddresses.addSubnet(address, prefix, "ipv6");
 
-const IPV4_PRIVATE_RANGES: IPv4Range[] = [
-  // RFC 1918 - Private Use
-  { type: "prefix", prefix: "10.", mask: 8 },
-  { type: "range", start: "172.16.0.0", end: "172.31.255.255" },
-  { type: "prefix", prefix: "192.168.", mask: 16 },
-  // Loopback
-  { type: "prefix", prefix: "127.", mask: 8 },
-  // Link-local
-  { type: "prefix", prefix: "169.254.", mask: 16 },
-  // CGNAT (Carrier-grade NAT)
-  { type: "prefix", prefix: "100.64.", mask: 10 },
-  // Reserved for documentation
-  { type: "prefix", prefix: "192.0.2.", mask: 24 },
-  { type: "prefix", prefix: "198.51.100.", mask: 24 },
-  { type: "prefix", prefix: "203.0.113.", mask: 24 },
-  // Broadcast
-  { type: "exact", exact: "255.255.255.255" },
-  // Current network
-  { type: "prefix", prefix: "0.", mask: 8 },
-];
-
-/**
- * IPv6 private/reserved prefixes to block
- */
-const IPV6_PRIVATE_PREFIXES = [
-  "::1", // Loopback
-  "fc", // Unique local (fc00::/7)
-  "fd", // Unique local (fd00::/8)
-  "fe80:", // Link-local
-  "::ffff:127.", // IPv4-mapped loopback
-  "::ffff:10.", // IPv4-mapped private
-  "::ffff:172.16.",
-  "::ffff:172.17.",
-  "::ffff:172.18.",
-  "::ffff:172.19.",
-  "::ffff:172.20.",
-  "::ffff:172.21.",
-  "::ffff:172.22.",
-  "::ffff:172.23.",
-  "::ffff:172.24.",
-  "::ffff:172.25.",
-  "::ffff:172.26.",
-  "::ffff:172.27.",
-  "::ffff:172.28.",
-  "::ffff:172.29.",
-  "::ffff:172.30.",
-  "::ffff:172.31.",
-  "::ffff:192.168.",
-  "::ffff:169.254.",
-  "::", // Unspecified
-];
-
-/**
- * Parse IPv4 address to numeric value for range comparison
- */
-function ipv4ToNumber(ip: string): number {
-  const parts = ip.split(".").map(Number);
-  const p0 = parts[0] ?? 0;
-  const p1 = parts[1] ?? 0;
-  const p2 = parts[2] ?? 0;
-  const p3 = parts[3] ?? 0;
-  return ((p0 << 24) | (p1 << 16) | (p2 << 8) | p3) >>> 0;
-}
-
-/**
- * Check if an IPv4 address is in a given range
- */
-function isInRange(ip: string, start: string, end: string): boolean {
-  const ipNum = ipv4ToNumber(ip);
-  const startNum = ipv4ToNumber(start);
-  const endNum = ipv4ToNumber(end);
-  return ipNum >= startNum && ipNum <= endNum;
-}
-
-/**
- * Check if an IP address is private/reserved
- *
- * @param ip - IP address string (IPv4 or IPv6)
- * @returns true if the IP is private/reserved and should be blocked
- */
 export function isPrivateIP(ip: string): boolean {
-  if (!ip) return false;
-
-  const version = isIP(ip);
-  if (version === 0) {
-    // Not a valid IP - could be decimal encoded or other obfuscation
-    return false;
-  }
-
-  const normalizedIP = ip.toLowerCase();
-
-  if (version === 4) {
-    // Check all IPv4 ranges
-    for (const range of IPV4_PRIVATE_RANGES) {
-      switch (range.type) {
-        case "exact":
-          if (ip === range.exact) return true;
-          break;
-        case "prefix":
-          if (ip.startsWith(range.prefix)) return true;
-          break;
-        case "range":
-          if (isInRange(ip, range.start, range.end)) return true;
-          break;
-      }
-    }
-    return false;
-  }
-
-  if (version === 6) {
-    // Check IPv6 private prefixes
-    for (const prefix of IPV6_PRIVATE_PREFIXES) {
-      if (normalizedIP.startsWith(prefix.toLowerCase())) {
-        return true;
-      }
-    }
-
-    // Check for full loopback
-    if (normalizedIP === "::1" || normalizedIP === "0:0:0:0:0:0:0:1") {
-      return true;
-    }
-
-    return false;
-  }
-
-  return false;
+  const address = ip.replace(/^\[|\]$/g, "");
+  const family = isIP(address);
+  return family !== 0 && blockedAddresses.check(address, family === 4 ? "ipv4" : "ipv6");
 }
 
 /**
@@ -154,6 +58,7 @@ export function isUnspecifiedIP(ip: string): boolean {
  * @returns Normalized IP string or null if not a valid IP
  */
 export function normalizeIP(ip: string): string | null {
+  ip = ip.replace(/^\[|\]$/g, "");
   // Handle decimal-encoded IP (e.g., 2130706433 = 127.0.0.1)
   const decimalMatch = /^(\d+)$/.exec(ip);
   if (decimalMatch?.[1]) {
@@ -238,6 +143,9 @@ export async function validateUrlWithDNS(
     };
   }
 
+  if (url.username || url.password) {
+    return { valid: false, url, resolvedIPs: [], error: "Embedded credentials are blocked" };
+  }
   const hostname = url.hostname;
 
   // Check if hostname is already an IP
@@ -258,14 +166,21 @@ export async function validateUrlWithDNS(
     };
   }
 
+  if (!allowPrivateIPs && isCloudMetadata(url).isMetadata) {
+    return { valid: false, url, resolvedIPs: [], error: "Cloud metadata hostname blocked" };
+  }
+
   // Resolve DNS with timeout
   const resolvedIPs: string[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeout);
-
-    const result = await lookup(hostname, { all: true });
-    clearTimeout(timeoutId);
+    const result = await Promise.race([
+      lookup(hostname, { all: true }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("DNS lookup timed out")), timeout);
+      }),
+    ]);
+    if (!result.length) throw new Error("No addresses returned");
 
     for (const record of result) {
       resolvedIPs.push(record.address);
@@ -278,6 +193,8 @@ export async function validateUrlWithDNS(
       resolvedIPs: [],
       error: `DNS resolution failed: ${error.message}`,
     };
+  } finally {
+    clearTimeout(timer);
   }
 
   // Check all resolved IPs

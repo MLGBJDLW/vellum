@@ -33,6 +33,7 @@ export interface WebRequestOptions {
   retryDelayMs?: number;
   /** Manual redirects are returned for the caller to validate before following. */
   redirect?: "error" | "manual";
+  resolvedIPs?: readonly string[];
 }
 
 export interface WebResponse {
@@ -180,6 +181,7 @@ export async function requestWeb(
             body: options.body,
             signal: controller.signal,
             redirect: options.redirect ?? "error",
+            resolvedIPs: options.resolvedIPs,
           }),
           controller.signal
         );

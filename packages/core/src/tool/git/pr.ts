@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { ErrorCode, VellumError } from "../../errors/types.js";
 import { defineTool, fail, ok } from "../../types/tool.js";
-import { createGitOps } from "./utils.js";
+import { createGitOps, resolveGitDirectory } from "./utils.js";
 
 // =============================================================================
 // Constants
@@ -230,7 +230,9 @@ export const gitGeneratePrTool = defineTool({
   category: "git",
 
   async execute(input, ctx): Promise<ReturnType<typeof ok<GeneratedPR>> | ReturnType<typeof fail>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
     const target = input.target ?? DEFAULT_TARGET_BRANCH;
 
@@ -329,7 +331,9 @@ export function createGitGeneratePrTool(gitOpsFactory: typeof createGitOps = cre
       input,
       ctx
     ): Promise<ReturnType<typeof ok<GeneratedPR>> | ReturnType<typeof fail>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
       const target = input.target ?? DEFAULT_TARGET_BRANCH;
 

@@ -9,7 +9,7 @@ import { ErrorCode, VellumError } from "../../errors/types.js";
 import { defineTool, fail, ok, type ToolContext, type ToolResult } from "../../types/tool.js";
 import { gitConflictError, gitRemoteError } from "./errors.js";
 import { GIT_TIMEOUTS } from "./types.js";
-import { createGitOps } from "./utils.js";
+import { createGitOps, resolveGitDirectory } from "./utils.js";
 
 // =============================================================================
 // Common Types
@@ -303,7 +303,9 @@ export const gitFetchTool = defineTool({
   category: "git",
 
   async execute(input, ctx): Promise<ToolResult<GitFetchResult>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
     const remote = input.remote ?? "origin";
 
@@ -391,7 +393,9 @@ export const gitPullTool = defineTool({
   category: "git",
 
   async execute(input, ctx): Promise<ToolResult<GitPullResult>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
     const remote = input.remote ?? "origin";
 
@@ -507,7 +511,9 @@ export const gitPushTool = defineTool({
   },
 
   async execute(input, ctx): Promise<ToolResult<GitPushResult>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
     const remote = input.remote ?? "origin";
 
@@ -605,7 +611,9 @@ export const gitRemoteTool = defineTool({
   },
 
   async execute(input, ctx): Promise<ToolResult<GitRemoteResult>> {
-    const cwd = input.cwd ?? ctx.workingDir;
+    const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+    if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+    const cwd = directory.sanitizedPath;
     const git = createGitOps(cwd);
 
     try {
@@ -750,7 +758,9 @@ export function createGitFetchTool(gitOpsFactory: typeof createGitOps = createGi
     category: "git",
 
     async execute(input, ctx): Promise<ToolResult<GitFetchResult>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
       const remote = input.remote ?? "origin";
 
@@ -840,7 +850,9 @@ export function createGitPullTool(
     category: "git",
 
     async execute(input, ctx): Promise<ToolResult<GitPullResult>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
       const remote = input.remote ?? "origin";
 
@@ -957,7 +969,9 @@ export function createGitPushTool(gitOpsFactory: typeof createGitOps = createGit
     },
 
     async execute(input, ctx): Promise<ToolResult<GitPushResult>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
       const remote = input.remote ?? "origin";
 
@@ -1052,7 +1066,9 @@ export function createGitRemoteTool(gitOpsFactory: typeof createGitOps = createG
     },
 
     async execute(input, ctx): Promise<ToolResult<GitRemoteResult>> {
-      const cwd = input.cwd ?? ctx.workingDir;
+      const directory = resolveGitDirectory(input.cwd ?? ".", ctx.workingDir);
+      if (!directory.valid) return fail(directory.error ?? "Invalid git working directory");
+      const cwd = directory.sanitizedPath;
       const git = gitOpsFactory(cwd);
 
       try {
