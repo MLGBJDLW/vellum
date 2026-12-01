@@ -1,4 +1,4 @@
-/** OpenRouter offline shortlist from https://openrouter.ai/api/v1/models, 2026-11-30.
+/** OpenRouter offline shortlist from https://openrouter.ai/api/v1/models, 2026-12-01.
  * Regenerate: pnpm exec tsx scripts/update-openrouter-catalog.ts
  */
 import type { ModelInfo } from "../types.js";
@@ -437,20 +437,20 @@ export const OPENROUTER_MODELS: ModelInfo[] = [
     name: "DeepSeek: DeepSeek V4.1 Flash 1017",
     provider: "openrouter",
     contextWindow: 1048576,
-    maxOutputTokens: 393216,
+    maxOutputTokens: 384000,
     supportsTools: true,
     supportsVision: true,
     supportsReasoning: true,
     supportsStreaming: true,
     supportsPromptCache: true,
-    inputPrice: 0.15,
-    outputPrice: 0.6,
+    inputPrice: 0.02,
+    outputPrice: 0.2,
     deprecated: false,
     supportsSampling: true,
     reasoningEfforts: ["max", "high", "low", "none"],
     defaultReasoningEffort: "high",
     requiresThinking: false,
-    cacheReadsPrice: 0.003,
+    cacheReadsPrice: 0.001,
     description:
       "Discovered from provider. Unreported capabilities, limits and pricing require provider documentation.",
     contextWindowKnown: true,
@@ -1168,9 +1168,9 @@ export const OPENROUTER_MODELS: ModelInfo[] = [
     defaultReasoningEffort: "max",
     requiresThinking: true,
     deprecated: false,
-    inputPrice: 0.105,
-    outputPrice: 0.34,
-    cacheReadsPrice: 0.02,
+    inputPrice: 0.0356,
+    outputPrice: 0.0815,
+    cacheReadsPrice: 0.03,
     description:
       "Discovered from provider. Unreported capabilities, limits and pricing require provider documentation.",
     contextWindowKnown: true,
@@ -1272,7 +1272,7 @@ export const OPENROUTER_MODELS: ModelInfo[] = [
     provider: "openrouter",
     name: "DeepSeek: DeepSeek V4 Pro 0813",
     contextWindow: 1048576,
-    maxOutputTokens: 393216,
+    maxOutputTokens: 943718,
     supportsTools: true,
     supportsVision: false,
     supportsReasoning: true,
@@ -1283,9 +1283,9 @@ export const OPENROUTER_MODELS: ModelInfo[] = [
     defaultReasoningEffort: "high",
     requiresThinking: false,
     deprecated: false,
-    inputPrice: 0.0999,
-    outputPrice: 5,
-    cacheReadsPrice: 0.0999,
+    inputPrice: 0.111,
+    outputPrice: 4.3,
+    cacheReadsPrice: 0.097,
     description:
       "Discovered from provider. Unreported capabilities, limits and pricing require provider documentation.",
     contextWindowKnown: true,
@@ -1483,7 +1483,7 @@ export const OPENROUTER_MODELS: ModelInfo[] = [
     requiresThinking: false,
     deprecated: false,
     inputPrice: 0.888188,
-    outputPrice: 1.5069,
+    outputPrice: 1.5082,
     cacheReadsPrice: 0.2,
     description:
       "Discovered from provider. Unreported capabilities, limits and pricing require provider documentation.",

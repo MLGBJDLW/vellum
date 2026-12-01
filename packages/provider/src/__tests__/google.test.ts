@@ -289,7 +289,7 @@ describe("GoogleProvider", () => {
           buildRequest: (params: CompletionParams) => { config: { thinkingConfig?: unknown } };
         }
       ).buildRequest({
-        model: "gemini-2.5-flash",
+        model: "gemini-2.5-flash-lite",
         messages: [{ role: "user", content: "Hello" }],
         thinking: { enabled: true, reasoningEffort: "high" },
       });
