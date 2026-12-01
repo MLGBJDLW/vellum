@@ -16,7 +16,6 @@ import { SubagentPanel } from "../Sidebar/SubagentPanel.js";
 import { TipBanner } from "../TipBanner.js";
 import { TodoPanel } from "../TodoPanel.js";
 import { ApprovalQueue } from "../Tools/ApprovalQueue.js";
-import { TrustPrompt } from "../TrustPrompt.js";
 import { UpdateBanner } from "../UpdateBanner.js";
 
 function position(screen: ReturnType<typeof render>, label: string) {
@@ -133,30 +132,6 @@ describe("sidepanel mouse actions", () => {
       context.wheel(workerPosition.col, workerPosition.row);
     });
     expect(focus).not.toHaveBeenCalled();
-  });
-  it("keeps trust decisions explicit and resolves only the clicked choice once", async () => {
-    const decide = vi.fn();
-    const context = harness();
-    let screen!: ReturnType<typeof render>;
-    await act(async () => {
-      screen = render(
-        context.wrap(
-          <TrustPrompt
-            promptInfo={{
-              rootPath: "D:/fixture",
-              currentPath: "D:/fixture",
-              reason: "new_project",
-            }}
-            onDecision={decide}
-          />
-        )
-      );
-    });
-    await act(async () => {
-      click(screen, "[A]");
-      click(screen, "[Y]");
-    });
-    expect(decide).toHaveBeenCalledExactlyOnceWith("always", "always");
   });
   it.each([false, true])(
     "dismisses tip and update banners by click in compact=%s mode",

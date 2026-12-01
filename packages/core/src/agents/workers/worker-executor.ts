@@ -13,6 +13,8 @@ import { AgentLevel } from "../../agent/level.js";
 import { AgentLoop, type AgentLoopConfig, type AgentSessionBudget } from "../../agent/loop.js";
 import { MODE_CONFIGS } from "../../agent/modes.js";
 import { TerminationReason } from "../../agent/termination.js";
+import { cleanupBrowser } from "../../builtin/browser.js";
+import { cleanupShellSessions } from "../../builtin/utils/background-shell.js";
 import { PromptLoader } from "../../prompts/prompt-loader.js";
 import { createUserMessage, type SessionMessage, SessionParts } from "../../session/message.js";
 import type { PermissionChecker } from "../../tool/index.js";
@@ -520,6 +522,7 @@ async function runWorker(
     unsubscribe?.();
     signal?.removeEventListener("abort", onAbort);
     if (deadlineTimer) clearTimeout(deadlineTimer);
+    await Promise.all([cleanupShellSessions(sessionId), cleanupBrowser(sessionId)]);
   }
 }
 

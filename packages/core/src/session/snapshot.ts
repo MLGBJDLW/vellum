@@ -141,6 +141,8 @@ function createShadowGit(workingDir: string, shadowPath: string): SimpleGit {
     maxConcurrentProcesses: 1,
     trimmed: true,
     allowEnvironment: SNAPSHOT_GIT_ENV_KEYS,
+    // These fixed overrides disable hooks and filesystem monitors in a supplied repository.
+    unsafe: { allowUnsafeHooksPath: true, allowUnsafeFsMonitor: true },
     config,
   };
 
@@ -392,7 +394,7 @@ export namespace Snapshot {
       }
 
       // Check if there are staged changes
-      const status = await git.status();
+      const status = await git.status(["--untracked-files=no"]);
       const hasChanges =
         status.staged.length > 0 ||
         status.created.length > 0 ||
@@ -655,6 +657,32 @@ export namespace Snapshot {
         .filter(Boolean);
       // Reconcile files recorded by the shadow index, including tracked files
       // added after this checkpoint. Leave unrelated untracked files alone.
+      const conflicts = await git.raw(["ls-files", "--killed", "-z"]);
+      if (conflicts)
+        throw new Error("Untracked files obstruct the checkpoint. Move them aside and retry.");
+      const reintroduced = (
+        await git.raw([
+          "diff",
+          "--cached",
+          "--no-renames",
+          "--diff-filter=D",
+          "--name-only",
+          "-z",
+          hash,
+        ])
+      )
+        .split("\0")
+        .filter(Boolean);
+      for (const file of reintroduced) {
+        const collision = await fs.lstat(path.join(resolvedDir, file)).then(
+          () => true,
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return false;
+            throw error;
+          }
+        );
+        if (collision) throw new Error("An untracked file occupies a checkpoint path: " + file);
+      }
       await git.raw(["read-tree", "--reset", "-u", hash]);
       await git.raw(["checkout-index", "-f", "-a"]);
 

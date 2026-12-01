@@ -63,56 +63,27 @@ export async function createStdioTransport(
         )
       : undefined;
 
-    // Merge with current process environment (filter out undefined values)
-    const filteredProcessEnv: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env)) {
-      if (value !== undefined) {
-        filteredProcessEnv[key] = value;
-      }
-    }
-
-    const env: Record<string, string> = {
-      ...filteredProcessEnv,
-      ...expandedEnv,
-    };
-
     // Create the stdio transport
     const transport = new ManagedStdioTransport({
       command: config.command,
       args: config.args,
       cwd: config.cwd,
-      env,
+      // The SDK inherits its platform allowlist; only explicitly configured values extend it.
+      env: expandedEnv,
       stderr: "pipe", // Capture stderr for logging
     });
 
-    // Set up stderr handler if provided
-    if (onStderr) {
-      // The StdioClientTransport exposes stderr through the process
-      // We need to access it after start() is called
-      const originalStart = transport.start.bind(transport);
+    if (onStderr || onExit) {
+      const start = transport.start.bind(transport);
       transport.start = async () => {
-        await originalStart();
-
-        // Access the underlying process stderr
-        // @ts-expect-error - Accessing internal property for stderr handling
-        const proc = transport._process;
-        if (proc?.stderr) {
-          proc.stderr.on("data", (data: Buffer) => {
-            onStderr(data.toString());
-          });
+        await start();
+        if (onStderr) transport.stderr?.on("data", (data: Buffer) => onStderr(data.toString()));
+        if (onExit) {
+          // The SDK exposes onclose without the exit status.
+          // @ts-expect-error The process exists after start() resolves.
+          transport._process?.once("exit", onExit);
         }
       };
-    }
-
-    // Set up exit handler if provided
-    if (onExit) {
-      // @ts-expect-error - Accessing internal property for exit handling
-      const proc = transport._process;
-      if (proc) {
-        proc.on("exit", (code: number | null, signal: string | null) => {
-          onExit(code, signal);
-        });
-      }
     }
 
     const close = async () => {

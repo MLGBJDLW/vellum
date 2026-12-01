@@ -234,7 +234,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
 
   /** Evidence Pack System for intelligent context gathering */
   private evidencePackSystem?: EvidencePackSystem;
-  private memoryContext?: { cwd: string; session: string; query: string; text: Promise<string> };
+  private memoryContext?: { cwd: string; session: string; text: Promise<string> };
   private evidenceCache?: { user: SessionMessage; system: EvidencePackSystem; section: string };
 
   constructor(config: AgentLoopConfig) {
@@ -1399,22 +1399,19 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         break;
       }
     }
-    if (TrustManager.getInstance().isTrusted(this.config.cwd)) {
+    if (
+      !this.config.parentSessionId &&
+      (this.config.agentLevel ?? 0) === 0 &&
+      TrustManager.getInstance().isTrusted(this.config.cwd)
+    ) {
       const prompt = latestUser?.parts.find((part) => part.type === "text");
       const query = prompt?.type === "text" ? prompt.text.slice(0, 500) : "";
       const { cwd, sessionId } = this.config;
-      if (
-        this.memoryContext?.cwd !== cwd ||
-        this.memoryContext.session !== sessionId ||
-        this.memoryContext.query !== query
-      ) {
-        const scopes: Array<"project" | "personal"> = ["project"];
-        if (!this.config.parentSessionId && (this.config.agentLevel ?? 0) === 0)
-          scopes.push("personal");
+      if (this.memoryContext?.cwd !== cwd || this.memoryContext.session !== sessionId) {
+        const scopes = ["project", "personal"] as const;
         this.memoryContext = {
           cwd,
           session: sessionId,
-          query,
           text: Promise.all(
             scopes.map(async (scope) => {
               try {

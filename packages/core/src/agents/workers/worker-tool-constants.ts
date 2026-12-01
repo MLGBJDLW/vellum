@@ -12,6 +12,7 @@ const read = [
   "list_dir",
 ];
 const edit = ["write_file", "multi_edit", "apply_diff", "search_and_replace"];
+const shellTools = ["bash", "shell", "shell_session"];
 const inspect = ["lsp_hover", "lsp_definition", "lsp_references", "lsp_symbols", "lsp_diagnostics"];
 
 /**
@@ -21,9 +22,9 @@ const inspect = ["lsp_hover", "lsp_definition", "lsp_references", "lsp_symbols",
 export const WORKER_TOOL_SETS: Record<string, readonly string[]> = {
   analyst: [...read, ...inspect],
   architect: [...read, ...edit],
-  coder: [...read, ...edit, ...inspect, "apply_patch", "bash", "shell"],
-  devops: [...read, ...edit, "bash", "shell"],
-  qa: [...read, ...edit, ...inspect, "bash", "shell"],
+  coder: [...read, ...edit, ...inspect, "apply_patch", ...shellTools],
+  devops: [...read, ...edit, ...shellTools],
+  qa: [...read, ...edit, ...inspect, ...shellTools],
   researcher: [...read, "web_fetch", "web_search", "doc_lookup"],
   security: [...read, ...inspect],
   writer: [...read, ...edit],

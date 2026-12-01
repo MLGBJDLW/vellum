@@ -115,7 +115,7 @@ describe("StdioAdapter", () => {
       delete process.env.TEST_VAR;
     });
 
-    it("should merge with process.env", async () => {
+    it("passes only configured additions to the SDK environment", async () => {
       const config = {
         command: "node",
         args: ["server.js"],
@@ -128,10 +128,7 @@ describe("StdioAdapter", () => {
 
       expect(StdioClientTransport).toHaveBeenCalledWith(
         expect.objectContaining({
-          env: expect.objectContaining({
-            PATH: process.env.PATH, // Should inherit from process.env
-            CUSTOM_VAR: "custom-value",
-          }),
+          env: { CUSTOM_VAR: "custom-value" },
         })
       );
     });

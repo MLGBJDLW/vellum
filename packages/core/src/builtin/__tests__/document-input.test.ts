@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -81,12 +81,13 @@ it("reads native Word, Excel and PDF text through the file tool", async () => {
         output: { content: expect.stringContaining(expected) },
       });
       const externalPath = join(workingDir, path);
+      const selectedPath = await realpath(externalPath);
       const external = await readFileTool.execute(
         { path: externalPath },
         {
           ...ctx,
           workingDir: project,
-          approveExternalRead: async (selected) => selected === externalPath,
+          approveExternalRead: async (selected) => selected === selectedPath,
         }
       );
       expect(external).toMatchObject({

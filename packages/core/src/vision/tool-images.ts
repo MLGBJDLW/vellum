@@ -6,12 +6,17 @@ export function splitToolImages(
   value: unknown
 ): { output: unknown; images: SessionImagePart[] } {
   const images: SessionImagePart[] = [];
+  let decodedBudget = 16 * 1024 * 1024;
   function extract(item: unknown) {
     if (!item || typeof item !== "object" || !("type" in item) || item.type !== "image")
       return item;
     const data = "data" in item && typeof item.data === "string" ? item.data : undefined;
     if (!data || data.length > 7 * 1024 * 1024)
       return { type: "text", text: "[Image omitted: invalid or too large]" };
+    const decodedBytes = Math.ceil(data.length * 0.75);
+    if (decodedBytes > decodedBudget)
+      return { type: "text", text: "[Further images exceed this tool result’s attachment budget]" };
+    decodedBudget -= decodedBytes;
     const checked = validateBase64Image(data);
     if (!checked.valid || !checked.metadata)
       return { type: "text", text: "[Unsupported image omitted]" };
