@@ -3,7 +3,7 @@
 // Phase 1: Agent System Upgrade
 // =============================================================================
 
-import type { CompletionMessage, ProviderType, ToolDefinition } from "../types.js";
+import type { CompletionMessage, ContentPart, ProviderType, ToolDefinition } from "../types.js";
 import type {
   CachedMessage,
   ParsedResponse,
@@ -226,6 +226,31 @@ export abstract class AbstractProviderTransform<
       // Keep messages with other content types
       return true;
     });
+  }
+
+  /** Messages and Gemini expect all results from a parallel call in one user turn. */
+  protected groupToolResults(messages: CompletionMessage[]): CompletionMessage[] {
+    const result: CompletionMessage[] = [];
+    let pending: ContentPart[] | undefined;
+    for (const message of messages) {
+      const { content } = message;
+      if (
+        message.role === "user" &&
+        Array.isArray(content) &&
+        content.length > 0 &&
+        content.every((part) => part.type === "tool_result")
+      ) {
+        if (!pending) {
+          pending = [];
+          result.push({ ...message, content: pending });
+        }
+        pending.push(...content);
+      } else {
+        pending = undefined;
+        result.push(message);
+      }
+    }
+    return result;
   }
 
   /**

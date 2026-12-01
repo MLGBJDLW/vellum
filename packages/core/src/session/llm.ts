@@ -26,10 +26,14 @@ import {
   type ReasoningEffort,
   reasoningEffortSchema,
   type StreamEvent,
+  streamWithAbort,
+  streamWithTimeout,
   type ToolDefinition,
 } from "@vellum/provider";
 import { z } from "zod";
 import { CONFIG_DEFAULTS } from "../config/defaults.js";
+import { getTimeout, loadConfig, parseEnvConfig } from "../config/loader.js";
+import { TimeoutsConfigSchema } from "../config/schema.js";
 import { prepareToolNames } from "./tool-names.js";
 
 // =============================================================================
@@ -43,7 +47,7 @@ import { prepareToolNames } from "./tool-names.js";
 export const MAX_OUTPUT_TOKENS = 32768;
 
 /**
- * Default timeout for stream inactivity (30 seconds)
+ * Default idle timeout between provider events.
  */
 export const DEFAULT_STREAM_TIMEOUT_MS = CONFIG_DEFAULTS.timeouts.llmStream;
 
@@ -82,7 +86,7 @@ export const StreamConfigSchema = z.object({
   /** Abort signal for cancellation */
   abortSignal: z.custom<AbortSignal>().optional(),
   /** Stream timeout in milliseconds */
-  timeoutMs: z.number().positive().optional(),
+  timeoutMs: TimeoutsConfigSchema.shape.llmStream,
   /** Provider-specific extra body fields (OpenAI-compatible APIs) */
   extraBody: z.record(z.string(), z.unknown()).optional(),
 });
@@ -289,6 +293,7 @@ export namespace LLM {
    * Provider registry for resolving providers
    */
   let registry: ProviderRegistry | undefined;
+  let streamIdleMs: number = DEFAULT_STREAM_TIMEOUT_MS;
 
   /**
    * Initialize the LLM namespace with a provider registry
@@ -296,6 +301,13 @@ export namespace LLM {
    * @param providerRegistry - Registry for resolving providers
    */
   export function initialize(providerRegistry: ProviderRegistry): void {
+    const config = loadConfig({ suppressDeprecationWarnings: true });
+    const envIdle = config.ok
+      ? undefined
+      : TimeoutsConfigSchema.shape.llmStream.safeParse(parseEnvConfig().timeouts?.llmStream);
+    streamIdleMs = config.ok
+      ? getTimeout(config.value, "llmStream")
+      : (envIdle?.data ?? DEFAULT_STREAM_TIMEOUT_MS);
     registry = providerRegistry;
   }
 
@@ -376,11 +388,19 @@ export namespace LLM {
 
     const wire = prepareToolNames(
       validated.tools,
-      buildMessages(validated.messages, validated.system),
+      prepareAttachments(
+        buildMessages(validated.messages, validated.system),
+        validated.providerType,
+        validated.model
+      ),
       validated.extraBody
     );
 
     // Build completion params
+    const controller = new AbortController();
+    const signal = validated.abortSignal
+      ? AbortSignal.any([validated.abortSignal, controller.signal])
+      : controller.signal;
     const completionParams: CompletionParams = {
       sessionId: validated.sessionId,
       model: validated.model,
@@ -391,7 +411,7 @@ export namespace LLM {
       tools: modelInfo?.supportsTools !== false ? wire.tools : undefined,
       thinking: resolvedThinking,
       extraBody: wire.extraBody,
-      abortSignal: validated.abortSignal,
+      abortSignal: signal,
     };
 
     // Create abort-aware stream
@@ -401,7 +421,12 @@ export namespace LLM {
       // Get the raw stream from provider
       const providerStream = llmProvider.stream(completionParams);
 
-      for await (const event of providerStream) {
+      const stream = streamWithTimeout(
+        streamWithAbort(providerStream, signal),
+        validated.timeoutMs ?? streamIdleMs,
+        () => controller.abort()
+      );
+      for await (const event of stream) {
         // Check for abort
         if (abortSignal?.aborted) {
           const abortEvent: LLMStreamEvent = {
@@ -439,6 +464,7 @@ export namespace LLM {
 
         yield event as LLMStreamEvent;
       }
+      if (abortSignal?.aborted) yield { type: "done", stopReason: "end_turn" };
     } catch (error) {
       // Handle abort errors gracefully
       if (error instanceof Error && error.name === "AbortError") {
@@ -461,7 +487,45 @@ export namespace LLM {
         retryDelayMs: classification.retryDelayMs,
       };
       yield errorEvent;
+    } finally {
+      controller.abort();
     }
+  }
+
+  function prepareAttachments(
+    messages: CompletionMessage[],
+    provider: string,
+    model: string
+  ): CompletionMessage[] {
+    const vision = findModelInfo(provider, model)?.supportsVision !== false;
+    const pdf =
+      vision &&
+      (provider === "anthropic" ||
+        provider === "openai" ||
+        (provider === "google" && model.startsWith("gemini-")));
+    if (vision && pdf) return messages;
+    return messages.map((message) => {
+      if (
+        !Array.isArray(message.content) ||
+        !message.content.some(
+          (part) => (part.type === "image" && !vision) || (part.type === "document" && !pdf)
+        )
+      )
+        return message;
+      const content = message.content.map((part) => {
+        if (part.type === "image" && !vision) {
+          return { type: "text" as const, text: "[Image omitted for this text-only model]" };
+        }
+        if (part.type === "document" && !pdf) {
+          return {
+            type: "text" as const,
+            text: `[PDF attachment unavailable on this model: ${part.filename ?? "attachment.pdf"}]`,
+          };
+        }
+        return part;
+      });
+      return { ...message, content };
+    });
   }
 
   /**

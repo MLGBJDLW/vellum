@@ -64,6 +64,22 @@ export function buildResponsesRequest(
             ],
           });
           break;
+        case "document":
+          input.push({
+            role: "user",
+            content: [
+              /^https?:\/\//i.test(part.source)
+                ? { type: "input_file", file_url: part.source }
+                : {
+                    type: "input_file",
+                    filename: part.filename ?? "attachment.pdf",
+                    file_data: part.source.startsWith("data:")
+                      ? part.source
+                      : `data:application/pdf;base64,${part.source}`,
+                  },
+            ],
+          });
+          break;
         case "tool_use":
           input.push({
             type: "function_call",

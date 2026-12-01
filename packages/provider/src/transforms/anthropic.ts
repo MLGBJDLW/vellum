@@ -46,11 +46,13 @@ interface AnthropicTextBlock {
  */
 interface AnthropicImageBlock {
   type: "image";
-  source: {
-    type: "base64";
-    media_type: string;
-    data: string;
-  };
+  source:
+    | { type: "url"; url: string }
+    | {
+        type: "base64";
+        media_type: string;
+        data: string;
+      };
   cache_control?: AnthropicCacheControl;
 }
 
@@ -90,6 +92,13 @@ interface AnthropicThinkingBlock {
 type AnthropicContentBlock =
   | AnthropicTextBlock
   | AnthropicImageBlock
+  | {
+      type: "document";
+      source:
+        | { type: "url"; url: string }
+        | { type: "base64"; media_type: "application/pdf"; data: string };
+      title?: string;
+    }
   | AnthropicToolUseBlock
   | AnthropicToolResultBlock
   | { type: "redacted_thinking"; data: string }
@@ -192,7 +201,7 @@ export class AnthropicTransform extends AbstractProviderTransform<
     const warnings: TransformWarning[] = [];
 
     // Normalize empty content
-    let normalized = this.normalizeEmptyContent(messages, config);
+    let normalized = this.groupToolResults(this.normalizeEmptyContent(messages, config));
 
     // Apply caching if enabled
     if (config.enableCaching) {
@@ -289,15 +298,33 @@ export class AnthropicTransform extends AbstractProviderTransform<
       case "text":
         return { type: "text", text: part.text };
 
-      case "image":
+      case "document":
+        return {
+          type: "document",
+          source: /^https?:\/\//i.test(part.source)
+            ? { type: "url", url: part.source }
+            : {
+                type: "base64",
+                media_type: "application/pdf",
+                data: part.source.replace(/^data:application\/pdf;base64,/i, ""),
+              },
+          ...(part.filename && { title: part.filename }),
+        };
+
+      case "image": {
+        if (/^https?:\/\//i.test(part.source)) {
+          return { type: "image", source: { type: "url", url: part.source } };
+        }
+        const dataUrl = /^data:(image\/[\w.+-]+);base64,/i.exec(part.source);
         return {
           type: "image",
           source: {
             type: "base64",
-            media_type: part.mimeType,
-            data: part.source,
+            media_type: dataUrl?.[1] ?? part.mimeType,
+            data: dataUrl ? part.source.slice(dataUrl[0].length) : part.source,
           },
         };
+      }
 
       case "tool_use":
         return {

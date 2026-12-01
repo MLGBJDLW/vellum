@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BaichuanProvider } from "../baichuan.js";
 import { MiniMaxProvider } from "../minimax.js";
 import { MistralProvider } from "../mistral.js";
+import { getModelInfo } from "../models/index.js";
 import { MoonshotProvider } from "../moonshot.js";
 import type { CompletionParams } from "../types.js";
 import { YiProvider } from "../yi.js";
@@ -521,7 +522,7 @@ describe("MistralProvider", () => {
 
       expect(models).toContain("mistral-large-4");
       expect(models).toContain("mistral-small-2603");
-      expect(models).toContain("codestral-2508");
+      expect(models).not.toContain("codestral-2508");
     });
   });
 
@@ -537,13 +538,12 @@ describe("MistralProvider", () => {
       expect(mistralLarge?.supportsTools).toBe(true);
     });
 
-    it("should include code-specialized model", async () => {
-      const provider = new MistralProvider();
-      const models = await provider.listModelsAsync();
-
-      const codestral = models.find((m) => m.id === "codestral-2508");
-      expect(codestral).toBeDefined();
-      expect(codestral?.supportsTools).toBe(true);
+    it("preserves manual access to deprecated Codestral deployments", () => {
+      expect(getModelInfo("mistral", "codestral-latest")).toMatchObject({
+        id: "codestral-2508",
+        supportsTools: true,
+        deprecated: true,
+      });
     });
 
     it("should include pricing info", async () => {

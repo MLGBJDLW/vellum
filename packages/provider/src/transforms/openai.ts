@@ -46,7 +46,10 @@ interface OpenAIImageContent {
 /**
  * Union of OpenAI content parts for user messages
  */
-type OpenAIContentPart = OpenAITextContent | OpenAIImageContent;
+type OpenAIContentPart =
+  | OpenAITextContent
+  | OpenAIImageContent
+  | { type: "file"; file: { filename: string; file_data: string } };
 
 /**
  * OpenAI tool call in assistant messages
@@ -384,6 +387,21 @@ export class OpenAITransform extends AbstractProviderTransform<
 
         case "image":
           result.push(this.transformImageContent(part));
+          break;
+        case "document":
+          if (/^https?:\/\//i.test(part.source)) {
+            result.push({ type: "text", text: `[PDF: ${part.source}]` });
+          } else {
+            result.push({
+              type: "file",
+              file: {
+                filename: part.filename ?? "attachment.pdf",
+                file_data: part.source.startsWith("data:")
+                  ? part.source
+                  : `data:application/pdf;base64,${part.source}`,
+              },
+            });
+          }
           break;
 
         case "tool_use":

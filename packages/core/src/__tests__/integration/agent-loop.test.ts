@@ -102,6 +102,40 @@ describe("AgentLoop Integration (T034)", () => {
 
   describe("Happy Path", () => {
     it.each([false, true])(
+      "continues an unavailable provider on the configured fallback (processor=%s)",
+      async (useStreamProcessor) => {
+        vi.stubEnv("VELLUM_FALLBACK_MODEL", "openrouter/vendor/private");
+        try {
+          vi.mocked(LLM.stream).mockImplementation(async function* (request) {
+            if (request.providerType === "anthropic") {
+              yield {
+                type: "error",
+                code: String(ErrorCode.SERVICE_UNAVAILABLE),
+                message: "Overloaded",
+                retryable: true,
+              };
+              return;
+            }
+            yield { type: "text", content: "Ready" };
+            yield { type: "done", stopReason: "end_turn" };
+          });
+          const loop = new AgentLoop({ ...config, useStreamProcessor, enableEvidencePack: false });
+          const fallback = vi.fn();
+          loop.on("modelFallback", fallback);
+          loop.addMessage(createSessionMessage("user", "Continue the report"));
+          await loop.run();
+          expect(fallback).toHaveBeenCalledExactlyOnceWith("openrouter", "vendor/private");
+          expect(LLM.stream).toHaveBeenCalledTimes(2);
+          expect(loop.getMessages().at(-1)?.metadata).toMatchObject({
+            provider: "openrouter",
+            model: "vendor/private",
+          });
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      }
+    );
+    it.each([false, true])(
       "provides the execution environment with a custom builder (%s)",
       async (withBuilder) => {
         vi.mocked(LLM.stream).mockImplementation(async function* () {

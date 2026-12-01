@@ -22,8 +22,8 @@ export const CONFIG_DEFAULTS = {
     mcpShutdown: 5_000,
     /** Agent delegation */
     delegation: 300_000,
-    /** LLM stream timeout */
-    llmStream: 30_000,
+    /** Idle time between provider events. Slow reasoning can pause for minutes. */
+    llmStream: 300_000,
     /** Git local operations */
     gitLocal: 5_000,
     /** Git network operations */

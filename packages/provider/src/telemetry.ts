@@ -22,6 +22,7 @@ import type {
   ProviderOptions,
   StreamEvent,
   TokenUsage,
+  ToolDefinition,
 } from "./types.js";
 
 // =============================================================================
@@ -252,8 +253,12 @@ export class InstrumentedProvider
   /**
    * Count tokens using the wrapped provider
    */
-  async countTokens(input: string | CompletionMessage[], model?: string): Promise<number> {
-    return this.wrapped.countTokens(input, model);
+  async countTokens(
+    input: string | CompletionMessage[],
+    model?: string,
+    tools?: ToolDefinition[]
+  ): Promise<number> {
+    return this.wrapped.countTokens(input, model, tools);
   }
 
   /**

@@ -188,6 +188,8 @@ const RETIRED_MODEL_REPLACEMENTS: Partial<Record<ProviderType, Record<string, st
     "gemini-robotics-er-1.6-preview": "gemini-robotics-er-2-preview",
   },
   mistral: {
+    "zai-glm-5-2": "zai-glm-5-3",
+    "glm-5-2": "zai-glm-5-3",
     // Earlier Vellum catalogs accidentally included a redundant family number.
     "ministral-3-14b-2512": "ministral-14b-2512",
     "ministral-3-8b-2512": "ministral-8b-2512",

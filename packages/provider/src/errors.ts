@@ -259,6 +259,12 @@ const HTTP_STATUS_CLASSIFICATION: Record<number, ErrorClassification> = {
     retryable: true,
     retryDelayMs: 2000,
   },
+  529: {
+    code: ErrorCode.SERVICE_UNAVAILABLE,
+    category: "api_error",
+    retryable: true,
+    retryDelayMs: 5000,
+  },
 };
 
 /**

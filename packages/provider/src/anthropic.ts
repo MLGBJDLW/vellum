@@ -27,6 +27,7 @@ import { ErrorCode } from "@vellum/shared";
 import { createProviderError, ProviderError } from "./errors.js";
 import type { ReasoningEffort } from "./models/index.js";
 import { getModelInfo } from "./models/index.js";
+import { estimateMessageTokens, estimateTokenCount } from "./tokenizer.js";
 import { parseToolArguments, validateToolArguments } from "./tool-arguments.js";
 import { anthropicTransform } from "./transforms/anthropic.js";
 import { stripSchemaMetaFields } from "./transforms/schema-sanitizer.js";
@@ -329,11 +330,15 @@ export class AnthropicProvider implements Provider {
    * @param model - Optional model ID (defaults to claude-sonnet-4)
    * @returns Promise resolving to token count
    */
-  async countTokens(input: string | CompletionMessage[], model?: string): Promise<number> {
+  async countTokens(
+    input: string | CompletionMessage[],
+    model?: string,
+    tools?: ToolDefinition[]
+  ): Promise<number> {
     this.ensureInitialized();
 
     try {
-      const modelId = model ?? "claude-sonnet-4-6";
+      const modelId = model ?? DEFAULT_MODEL_IDS.anthropic;
 
       // Convert input to messages format
       const messages: CompletionMessage[] =
@@ -347,19 +352,21 @@ export class AnthropicProvider implements Provider {
       const result = await this.client?.messages.countTokens({
         model: modelId,
         system: this.systemBlocks(messages),
+        ...(tools?.length && { tools: this.convertTools(tools) }),
         messages: transformedMessages as Anthropic.MessageParam[],
       });
 
       return result?.input_tokens ?? 0;
     } catch (_error) {
       // Fall back to estimation if token counting fails
-      const text =
+      const messageTokens =
         typeof input === "string"
-          ? input
-          : input.map((m) => (typeof m.content === "string" ? m.content : "")).join(" ");
-
-      // Rough estimation: ~4 characters per token for English
-      return Math.ceil(text.length / 4);
+          ? estimateTokenCount(input)
+          : input.reduce((count, message) => count + estimateMessageTokens(message), 0);
+      return (
+        messageTokens +
+        (tools?.length ? estimateTokenCount(JSON.stringify(this.convertTools(tools))) : 0)
+      );
     }
   }
 

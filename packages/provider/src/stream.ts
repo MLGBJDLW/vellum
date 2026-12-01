@@ -419,14 +419,17 @@ export class TextAccumulator {
  */
 export async function* streamWithTimeout<T>(
   source: AsyncIterable<T>,
-  timeoutMs: number
+  timeoutMs: number,
+  closeTransport?: () => void
 ): AsyncGenerator<T, void, undefined> {
   const iterator = source[Symbol.asyncIterator]();
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
 
   const createTimeoutPromise = (): Promise<never> => {
     return new Promise<never>((_, reject) => {
       timeoutId = setTimeout(() => {
+        timedOut = true;
         reject(
           new ProviderError("Stream timeout: no data received within timeout period", {
             code: ErrorCode.TIMEOUT,
@@ -448,11 +451,13 @@ export async function* streamWithTimeout<T>(
 
   try {
     while (true) {
-      const timeoutPromise = createTimeoutPromise();
       const nextPromise = iterator.next();
 
       try {
-        const result = await Promise.race([nextPromise, timeoutPromise]);
+        const result =
+          timeoutMs > 0
+            ? await Promise.race([nextPromise, createTimeoutPromise()])
+            : await nextPromise;
         clearTimeoutIfSet();
 
         if (result.done) {
@@ -467,8 +472,11 @@ export async function* streamWithTimeout<T>(
     }
   } finally {
     clearTimeoutIfSet();
-    // Clean up iterator if it has a return method
-    await iterator.return?.();
+    closeTransport?.();
+    // An unresponsive iterator can queue return() behind the stalled next().
+    const closing = iterator.return?.();
+    if (timedOut) void closing?.catch(() => {});
+    else await closing;
   }
 }
 

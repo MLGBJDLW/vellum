@@ -120,6 +120,29 @@ describe("ProviderRegistry", () => {
   });
 
   describe("get with credentialManager", () => {
+    it("does not share explicit credentials with the default client or reinsert a stale lookup", async () => {
+      let resume!: () => void;
+      const waiting = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      const registry = new ProviderRegistry({
+        credentialManager: {
+          resolve: async () => {
+            await waiting;
+            return { ok: true, value: { type: "api_key", value: "sk-ant-api03-managed" } };
+          },
+        },
+      });
+      const stale = registry.get({ type: "anthropic" });
+      registry.clear();
+      resume();
+      await stale;
+      expect(registry.has("anthropic")).toBe(false);
+      const current = await registry.get({ type: "anthropic" });
+      const explicit = await registry.get({ type: "anthropic", apiKey: "sk-ant-api03-explicit" });
+      expect(explicit).not.toBe(current);
+      expect(await registry.get({ type: "anthropic" })).toBe(current);
+    });
     it("should resolve credential from credentialManager", async () => {
       const mockCredentialManager: CredentialManagerLike = {
         resolve: vi.fn().mockResolvedValue({

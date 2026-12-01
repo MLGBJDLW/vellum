@@ -85,6 +85,7 @@ export type {
   ContentPart,
   // Legacy types
   CredentialValidationResult,
+  DocumentContentPart,
   // T001: Grounding chunk for citations
   GroundingChunk,
   ImageContentPart,

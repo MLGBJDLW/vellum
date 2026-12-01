@@ -10,6 +10,7 @@
  * @module @vellum/core/agent/retry-manager
  */
 
+import { ProviderNameSchema } from "../config/schema.js";
 import type { Logger } from "../logger/logger.js";
 import { classifyError, type ErrorInfo } from "../session/errors.js";
 import { RetryAbortedError } from "../session/retry.js";
@@ -71,6 +72,16 @@ export class AgentRetryManager {
   private retryAttempts = 0;
 
   constructor(private readonly deps: RetryManagerDeps) {}
+
+  /** An operator-selected destination for temporary model service outages. */
+  getFallbackModel(): { providerType: string; model: string } | undefined {
+    const route = process.env.VELLUM_FALLBACK_MODEL?.trim() ?? "";
+    const separator = route.indexOf("/");
+    if (separator <= 0 || separator === route.length - 1) return undefined;
+    const provider = ProviderNameSchema.safeParse(route.slice(0, separator));
+    if (provider.success) return { providerType: provider.data, model: route.slice(separator + 1) };
+    return undefined;
+  }
 
   /**
    * Gets the current retry attempt count.

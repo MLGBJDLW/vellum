@@ -110,7 +110,7 @@ export function estimateTokenCount(text: string): number {
 /**
  * Estimate tokens for a message including role overhead
  */
-function estimateMessageTokens(message: CompletionMessage): number {
+export function estimateMessageTokens(message: CompletionMessage): number {
   // Each message has ~4 tokens overhead for role/structure
   const overhead = 4;
 
