@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -32,6 +32,16 @@ interface WorkspaceResources {
   dispose: () => Promise<void>;
 }
 
+function directoryIdentity(directory: string): string {
+  let absolute = resolve(directory);
+  try {
+    absolute = realpathSync.native(absolute);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+
 /** Owns the CLI services whose configuration and caches belong to one project. */
 export class WorkspaceRuntime {
   private current: WorkspaceResources | null = null;
@@ -53,8 +63,10 @@ export class WorkspaceRuntime {
     if (this.disposed) throw new Error("Workspace runtime has been disposed");
     const previous = this.current;
     let projectRoot = cwd;
-    for (let candidate = resolve(cwd); ; candidate = dirname(candidate)) {
-      if (candidate === resolve(homedir()) && candidate !== resolve(cwd)) break;
+    const homeIdentity = directoryIdentity(homedir());
+    const start = resolve(cwd);
+    for (let candidate = start; ; candidate = dirname(candidate)) {
+      if (candidate !== start && directoryIdentity(candidate) === homeIdentity) break;
       if (existsSync(join(candidate, ".git")) || existsSync(join(candidate, ".vellum"))) {
         projectRoot = candidate;
         break;
