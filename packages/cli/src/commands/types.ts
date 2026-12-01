@@ -261,6 +261,8 @@ export interface InteractivePrompt {
   readonly placeholder?: string;
   /** Options for select input type */
   readonly options?: readonly string[];
+  /** Short display labels in the same order, for compact terminal layouts. */
+  readonly compactOptions?: readonly string[];
   /** Default value for the input */
   readonly defaultValue?: string;
   /** Handler for submitted input */

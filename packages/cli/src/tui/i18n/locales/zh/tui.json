@@ -48,7 +48,8 @@
     "followup": "回复追问…",
     "steer": "补充指令，按 Enter 发送",
     "messageOrShell": "输入消息、/命令，或按 ~ 进入 Shell",
-    "sandbox": "输入消息或 /命令 · 沙箱已启用"
+    "sandbox": "输入消息或 /命令 · 沙箱已启用",
+    "selectKeys": "↑↓ 选择 · Enter 确认"
   },
   "permission": {
     "title": "需要权限",
@@ -545,7 +546,13 @@
     "request": "按默认规则审批，其他操作询问",
     "full": "在受信任的工作区自动批准大多数操作",
     "revoke": "撤销本次会话的授权",
-    "revoked": "已撤销本次会话的授权。"
+    "revoked": "已撤销本次会话的授权。",
+    "short": {
+      "sug": "逐项询问",
+      "auto": "允许编辑",
+      "request": "按规则询问",
+      "full": "仅信任目录"
+    }
   },
   "settingsPanel": {
     "categories": {

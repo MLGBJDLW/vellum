@@ -1200,7 +1200,10 @@ export function AppContentView({
 
   const commandInputFocused = !sidebarFocused && !hasBlockingOverlay;
 
-  const headerContent = (
+  const compactSelect =
+    interactivePrompt?.inputType === "select" &&
+    (terminalSize.isNarrow || terminalSize.height < 22);
+  const headerContent = compactSelect ? null : (
     <MouseInteractionScope enabled={!hasModalOverlay}>
       <AppHeader
         sidebarVisible={showSidebar && (getSidebarWidth(terminalSize.width) > 0 || sidebarFocused)}
@@ -1294,9 +1297,9 @@ export function AppContentView({
           <Box
             borderStyle="round"
             borderColor={themeContext.theme.colors.warning}
-            paddingX={2}
-            paddingY={1}
-            marginY={1}
+            paddingX={compactSelect ? 1 : 2}
+            paddingY={compactSelect ? 0 : 1}
+            marginY={compactSelect ? 0 : 1}
             flexDirection="column"
           >
             {/* Title section */}
@@ -1333,16 +1336,19 @@ export function AppContentView({
               </Text>
             )}
             {/* Input area with spacing */}
-            <Box flexDirection="column" marginTop={1}>
+            <Box flexDirection="column" marginTop={compactSelect ? 0 : 1}>
               {/* Original message (e.g., "API Key:") */}
               <Text>{interactivePrompt.message}</Text>
               {/* Select options - using OptionSelector with arrow key navigation */}
               {interactivePrompt.inputType === "select" && interactivePrompt.options ? (
                 <OptionSelector
                   question="" // Message already shown above
-                  options={interactivePrompt.options}
-                  onSelect={(option) => {
-                    void handlePromptSelectOption(option);
+                  options={
+                    (compactSelect && interactivePrompt.compactOptions) || interactivePrompt.options
+                  }
+                  maxVisible={compactSelect ? Math.max(1, terminalSize.height - 10) : undefined}
+                  onSelect={(option, index) => {
+                    void handlePromptSelectOption(interactivePrompt.options?.[index] ?? option);
                   }}
                   onCancel={handlePromptCancel}
                   isFocused={promptFocused}
@@ -1367,13 +1373,27 @@ export function AppContentView({
               )}
             </Box>
             {/* Footer hint - different for select vs text input */}
-            <Box marginTop={1}>
-              <Text dimColor>
-                {interactivePrompt.inputType === "select"
-                  ? "↑↓: Navigate | 1-9: Quick select | Enter: Confirm | Esc: Cancel"
-                  : "Press Enter to submit, Esc to cancel"}
-              </Text>
-            </Box>
+            {compactSelect ? (
+              <Box>
+                <Text dimColor>{translate("input.selectKeys")} · </Text>
+                <Clickable
+                  id="prompt-select-cancel"
+                  width="auto"
+                  enabled={promptFocused}
+                  onClick={handlePromptCancel}
+                >
+                  <Text dimColor>Esc</Text>
+                </Clickable>
+              </Box>
+            ) : (
+              <Box marginTop={1}>
+                <Text dimColor>
+                  {interactivePrompt.inputType === "select"
+                    ? "↑↓: Navigate | 1-9: Quick select | Enter: Confirm | Esc: Cancel"
+                    : "Press Enter to submit, Esc to cancel"}
+                </Text>
+              </Box>
+            )}
           </Box>
         )}
 
@@ -1386,35 +1406,37 @@ export function AppContentView({
             <VimModeIndicator enabled={vimEnabled} mode={vimMode} />
           </Box>
         )}
-        <Clickable
-          id="composer-focus"
-          priority={-10}
-          enabled={!hasBlockingOverlay}
-          onClick={() => dispatchApplication({ type: "SET_FOCUSED_AREA", focusedArea: "input" })}
-        >
-          <EnhancedCommandInput
-            key={activeSessionId}
-            suggestion={
-              !isLoading && !followupPrompt && !interactivePrompt
-                ? getNextStepSuggestion(messages)
-                : undefined
-            }
-            onShell={!isLoading && !followupPrompt ? handleShell : undefined}
-            onMessage={handleMessage}
-            onCommand={handleCommand}
-            commands={commandOptions}
-            getSubcommands={getSubcommands}
-            getLevel3Items={getLevel3Items}
-            groupedCommands={true}
-            categoryOrder={categoryOrder}
-            categoryLabels={categoryLabels}
-            placeholder={commandPlaceholder}
-            disabled={commandInputDisabled}
-            focused={commandInputFocused}
-            historyKey="vellum-command-history"
-            cwd={workingDirectory}
-          />
-        </Clickable>
+        <Box flexDirection="column" display={compactSelect ? "none" : "flex"}>
+          <Clickable
+            id="composer-focus"
+            priority={-10}
+            enabled={!hasBlockingOverlay}
+            onClick={() => dispatchApplication({ type: "SET_FOCUSED_AREA", focusedArea: "input" })}
+          >
+            <EnhancedCommandInput
+              key={activeSessionId}
+              suggestion={
+                !isLoading && !followupPrompt && !interactivePrompt
+                  ? getNextStepSuggestion(messages)
+                  : undefined
+              }
+              onShell={!isLoading && !followupPrompt ? handleShell : undefined}
+              onMessage={handleMessage}
+              onCommand={handleCommand}
+              commands={commandOptions}
+              getSubcommands={getSubcommands}
+              getLevel3Items={getLevel3Items}
+              groupedCommands={true}
+              categoryOrder={categoryOrder}
+              categoryLabels={categoryLabels}
+              placeholder={commandPlaceholder}
+              disabled={commandInputDisabled}
+              focused={commandInputFocused}
+              historyKey="vellum-command-history"
+              cwd={workingDirectory}
+            />
+          </Clickable>
+        </Box>
         {steeringCount > 0 && (
           <Text dimColor>
             {steeringCount} instruction{steeringCount === 1 ? "" : "s"} queued ·{" "}

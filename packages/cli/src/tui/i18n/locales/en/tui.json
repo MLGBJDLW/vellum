@@ -48,7 +48,8 @@
     "followup": "Reply to follow-up...",
     "steer": "Add an instruction… Enter to steer",
     "messageOrShell": "Message, /command, or ~ for shell",
-    "sandbox": "Message or /command · sandbox active"
+    "sandbox": "Message or /command · sandbox active",
+    "selectKeys": "↑↓ Choose · Enter confirm"
   },
   "permission": {
     "title": "Permission Required",
@@ -462,7 +463,13 @@
     "request": "Use the default rules and ask for other operations",
     "full": "Automatically approve most operations in trusted workspaces",
     "revoke": "Forget approvals for this session",
-    "revoked": "Session approvals cleared."
+    "revoked": "Session approvals cleared.",
+    "short": {
+      "sug": "Ask first",
+      "auto": "Allow edits",
+      "request": "Use rules",
+      "full": "Trusted only"
+    }
   },
   "settingsPanel": {
     "categories": {

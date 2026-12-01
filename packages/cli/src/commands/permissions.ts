@@ -56,6 +56,9 @@ export function createPermissionsCommand(
         inputType: "select",
         message: translate("approvalPolicy.choose", { policy: current() }),
         options,
+        compactOptions: ordered.map(
+          (item) => `${item} · ${translate(`approvalPolicy.short.${descriptions[item]}`)}`
+        ),
         handler: async (value) => choose(ordered[options.indexOf(value)]),
       });
     },
