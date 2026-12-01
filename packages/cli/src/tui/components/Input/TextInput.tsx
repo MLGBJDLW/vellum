@@ -53,6 +53,7 @@ export interface TextInputProps {
   readonly onChange: (value: string) => void;
   /** Callback when input is submitted */
   /** Handle an explicit key before editing. Bracketed paste bypasses shortcuts. */
+  readonly onPasteContent?: (value: string) => boolean;
   readonly onEditorKey?: (input: string, key: Key, value: string) => boolean;
   /** One-cell prompt symbol. */
   readonly promptSymbol?: string;
@@ -170,6 +171,7 @@ function TextInputComponent({
   onChange: onValueChange,
   onSubmit,
   onEditorKey,
+  onPasteContent,
   promptSymbol = "❯",
   placeholder = "",
   suggestion,
@@ -320,7 +322,7 @@ function TextInputComponent({
     (pastedText: string) => {
       const value = valueRef.current;
       const cursorPosition = cursorPositionRef.current;
-      if (disabled || !focused) return;
+      if (disabled || !focused || onPasteContent?.(pastedText)) return;
 
       // Normalize the pasted text
       const normalizedPaste = normalizeInputValue(pastedText, multiline);
@@ -339,7 +341,7 @@ function TextInputComponent({
       onChange(newValue);
       setCursor(newCursorPosition);
     },
-    [disabled, focused, multiline, maxLength, onChange, setCursor]
+    [disabled, focused, multiline, maxLength, onChange, setCursor, onPasteContent]
   );
 
   // Subscribe to paste events from the BracketedPasteProvider

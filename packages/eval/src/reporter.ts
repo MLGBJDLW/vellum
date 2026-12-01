@@ -64,7 +64,7 @@ export class Reporter {
   computePassAtK(runs: RunResult[]): PassAtK {
     const n = runs.length;
     if (n === 0) {
-      return { "pass@1": 0, "pass@3": 0 };
+      return { "pass@1": 0 };
     }
 
     const c = runs.filter((r) => r.pass).length;
@@ -74,19 +74,11 @@ export class Reporter {
     // For k=3: pass@3 = 1 - ((n-c)(n-c-1)(n-c-2)) / (n(n-1)(n-2))
     const passAt1 = c / n;
 
-    let passAt3 = 0;
+    const result: PassAtK = { "pass@1": Math.round(passAt1 * 1000) / 1000 };
     if (n >= 3) {
       const failProb = this.combinations(n - c, 3) / this.combinations(n, 3);
-      passAt3 = 1 - failProb;
-    } else {
-      // If we have fewer than 3 runs, use simple probability
-      passAt3 = c > 0 ? 1 : 0;
+      result["pass@3"] = Math.round((1 - failProb) * 1000) / 1000;
     }
-
-    const result: PassAtK = {
-      "pass@1": Math.round(passAt1 * 1000) / 1000,
-      "pass@3": Math.round(passAt3 * 1000) / 1000,
-    };
 
     // Add pass@5 if we have enough runs
     if (n >= 5) {
@@ -131,7 +123,8 @@ export class Reporter {
     // pass@K metrics
     console.log(`\nPass@K Metrics:`);
     console.log(`  pass@1: ${(report.passAtK["pass@1"] * 100).toFixed(1)}%`);
-    console.log(`  pass@3: ${(report.passAtK["pass@3"] * 100).toFixed(1)}%`);
+    if (report.passAtK["pass@3"] !== undefined)
+      console.log(`  pass@3: ${(report.passAtK["pass@3"] * 100).toFixed(1)}%`);
     if (report.passAtK["pass@5"] !== undefined) {
       console.log(`  pass@5: ${(report.passAtK["pass@5"] * 100).toFixed(1)}%`);
     }
@@ -202,24 +195,25 @@ export class Reporter {
 
   private computeAggregatePassAtK(results: EvalResult[]): PassAtK {
     if (results.length === 0) {
-      return { "pass@1": 0, "pass@3": 0 };
+      return { "pass@1": 0 };
     }
 
     // Average the pass@K across all tasks
     const sum = results.reduce(
       (acc, r) => ({
         passAt1: acc.passAt1 + r.passAtK["pass@1"],
-        passAt3: acc.passAt3 + r.passAtK["pass@3"],
+        passAt3: acc.passAt3 + (r.passAtK["pass@3"] ?? 0),
+        hasPassAt3: acc.hasPassAt3 && r.passAtK["pass@3"] !== undefined,
         passAt5: acc.passAt5 + (r.passAtK["pass@5"] ?? 0),
         hasPassAt5: acc.hasPassAt5 && r.passAtK["pass@5"] !== undefined,
       }),
-      { passAt1: 0, passAt3: 0, passAt5: 0, hasPassAt5: true }
+      { passAt1: 0, passAt3: 0, passAt5: 0, hasPassAt3: true, hasPassAt5: true }
     );
 
     const n = results.length;
     const result: PassAtK = {
       "pass@1": Math.round((sum.passAt1 / n) * 1000) / 1000,
-      "pass@3": Math.round((sum.passAt3 / n) * 1000) / 1000,
+      ...(sum.hasPassAt3 && { "pass@3": Math.round((sum.passAt3 / n) * 1000) / 1000 }),
     };
 
     if (sum.hasPassAt5) {

@@ -7,7 +7,7 @@
  * @see REQ-VIS-002 - Vision utilities
  */
 
-import { readFile, stat } from "node:fs/promises";
+import { open, readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 
 import type {
@@ -507,12 +507,27 @@ export function needsResize(dimensions: ImageDimensions, options: ResizeOptions)
  * @returns Image data and metadata
  */
 export async function readImageFile(
-  filePath: string
+  filePath: string,
+  maxBytes = DEFAULT_MAX_FILE_SIZE
 ): Promise<{ data: string; metadata: ImageMetadata }> {
-  const buffer = await readFile(filePath);
-  const stats = await stat(filePath);
+  const file = await open(filePath, "r");
+  let buffer: Buffer;
+  try {
+    const stats = await file.stat();
+    if (!stats.isFile() || stats.size > maxBytes)
+      throw new Error("Image exceeds the supported file size.");
+    buffer = Buffer.alloc(stats.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
+      if (!bytesRead) throw new Error("Image changed during reading.");
+      offset += bytesRead;
+    }
+  } finally {
+    await file.close();
+  }
 
-  const mimeType = detectMimeTypeFromBuffer(buffer) ?? detectMimeTypeFromExtension(filePath);
+  const mimeType = detectMimeTypeFromBuffer(buffer);
 
   if (!mimeType) {
     throw new Error(`Unable to detect image format for: ${filePath}`);
@@ -524,7 +539,7 @@ export async function readImageFile(
     data: encodeBase64(buffer),
     metadata: {
       mimeType,
-      fileSizeBytes: stats.size,
+      fileSizeBytes: buffer.length,
       originalDimensions: dimensions,
       wasResized: false,
     },

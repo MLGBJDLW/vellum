@@ -10,6 +10,7 @@
 import { useCallback, useMemo, useState } from "react";
 import type { Tip, TipContext, TipState } from "../onboarding/index.js";
 import { BUILTIN_TIPS, createTipEngine, TipEngine } from "../onboarding/index.js";
+import { loadSettings, saveUserSetting } from "./i18n/settings-integration.js";
 
 // =============================================================================
 // Types
@@ -123,7 +124,13 @@ export function useTipEngine(options: TipIntegrationOptions = {}): UseTipEngineR
   const { onTipShown, onTipDismissed } = options;
 
   // Create tip engine instance
-  const tipEngine = useMemo(() => createTipEngine(), []);
+  const tipEngine = useMemo(() => {
+    const engine = createTipEngine();
+    const dismissed = loadSettings().dismissedTips;
+    if (Array.isArray(dismissed))
+      for (const id of dismissed) if (typeof id === "string") engine.dismissTip(id);
+    return engine;
+  }, []);
 
   // State
   const [currentTip, setCurrentTip] = useState<Tip | null>(null);
@@ -131,7 +138,19 @@ export function useTipEngine(options: TipIntegrationOptions = {}): UseTipEngineR
   const [tipsShownCount, setTipsShownCount] = useState(0);
   const [tipVisible, setTipVisible] = useState(false);
   const [lastTipTime, setLastTipTime] = useState(0);
-  const [permanentlyDismissed, setPermanentlyDismissed] = useState<Set<string>>(new Set());
+  const rememberDismissal = useCallback(
+    (tipId: string) => {
+      tipEngine.dismissTip(tipId);
+      saveUserSetting(
+        "dismissedTips",
+        tipEngine
+          .getAllTips()
+          .filter((tip) => tipEngine.isTipDismissed(tip.id))
+          .map((tip) => tip.id)
+      );
+    },
+    [tipEngine]
+  );
 
   // Show a tip based on context
   const showTip = useCallback(
@@ -146,7 +165,7 @@ export function useTipEngine(options: TipIntegrationOptions = {}): UseTipEngineR
       // Get a matching tip
       const tip = tipEngine.getTip(context);
 
-      if (tip && !permanentlyDismissed.has(tip.id)) {
+      if (tip) {
         setCurrentTip(tip);
         setTipVisible(true);
         setTipsShownCount((prev) => prev + 1);
@@ -162,7 +181,6 @@ export function useTipEngine(options: TipIntegrationOptions = {}): UseTipEngineR
       tipsShownCount,
       lastTipTime,
       tipEngine,
-      permanentlyDismissed,
       config.maxTipsPerSession,
       config.tipIntervalMs,
       onTipShown,
@@ -172,22 +190,20 @@ export function useTipEngine(options: TipIntegrationOptions = {}): UseTipEngineR
   // Dismiss current tip
   const dismissTip = useCallback(() => {
     if (currentTip) {
+      rememberDismissal(currentTip.id);
       onTipDismissed?.(currentTip.id);
     }
     setCurrentTip(null);
     setTipVisible(false);
-  }, [currentTip, onTipDismissed]);
+  }, [currentTip, onTipDismissed, rememberDismissal]);
 
   // Permanently dismiss a tip
   const dismissTipPermanently = useCallback(
     (tipId: string) => {
-      setPermanentlyDismissed((prev) => new Set([...prev, tipId]));
-      tipEngine.dismissTip(tipId);
-      if (currentTip?.id === tipId) {
-        dismissTip();
-      }
+      if (currentTip?.id === tipId) dismissTip();
+      else rememberDismissal(tipId);
     },
-    [tipEngine, currentTip, dismissTip]
+    [rememberDismissal, currentTip, dismissTip]
   );
 
   // Get a specific tip
@@ -213,7 +229,7 @@ export function useTipEngine(options: TipIntegrationOptions = {}): UseTipEngineR
     setCurrentTip(null);
     setTipVisible(false);
     setTipsShownCount(0);
-    setPermanentlyDismissed(new Set());
+    saveUserSetting("dismissedTips", []);
   }, [tipEngine]);
 
   return {

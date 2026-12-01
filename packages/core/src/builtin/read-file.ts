@@ -9,10 +9,12 @@
 
 import { createReadStream } from "node:fs";
 import { type FileHandle, readFile, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { extname, resolve } from "node:path";
+import { Worker } from "node:worker_threads";
 import { z } from "zod";
 
 import { defineTool, fail, ok } from "../types/index.js";
+import { detectMimeTypeFromExtension, readImageFile } from "../vision/utils.js";
 import { validatePath } from "./utils/index.js";
 import { TruncatedOutputManager } from "./utils/shell-helpers.js";
 
@@ -33,6 +35,49 @@ const WARNING_FILE_SIZE_BYTES = 100 * 1024;
  * Used to provide a token count estimate for the LLM.
  */
 const CHARS_PER_TOKEN = 4;
+
+export async function extractDocument(
+  path: string,
+  format: string,
+  signal: AbortSignal
+): Promise<string> {
+  signal.throwIfAborted();
+  const worker = new Worker(new URL("./document-worker.mjs", import.meta.url), {
+    workerData: { path, format },
+    resourceLimits: { maxOldGenerationSizeMb: 192 },
+    execArgv: [],
+  });
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Document extraction timed out.")), 30_000);
+      const onAbort = () => reject(new Error("Document extraction cancelled."));
+      signal.addEventListener("abort", onAbort, { once: true });
+      worker.once("exit", () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        reject(new Error("Document reader exited before returning text."));
+      });
+      worker.once("error", reject);
+      worker.once("message", (message: { text?: string; error?: string }) => {
+        if (message.text !== undefined) resolve(message.text);
+        else reject(new Error(message.error ?? "Document extraction failed."));
+      });
+    });
+  } finally {
+    await worker.terminate();
+  }
+}
+
+export function decodeText(bytes: Buffer | string): string {
+  if (typeof bytes === "string") return bytes;
+  if (bytes.includes(0))
+    throw new Error("Binary file. Attach this file using a supported document or image format.");
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error("This file is not UTF-8 text.");
+  }
+}
 
 /**
  * Result type for file size check
@@ -80,6 +125,7 @@ async function readLargeRange(
     : createReadStream(path, { signal });
   for await (const part of stream) {
     const chunk = part as Buffer;
+    if (chunk.includes(0)) throw new Error("Binary file cannot be read as text.");
     let pos = 0;
     while (pos < chunk.length) {
       const lf = chunk.indexOf(10, pos);
@@ -304,9 +350,24 @@ export const readFileTool = defineTool({
         effectiveEnd = parsed.end;
       }
 
+      const format = extname(resolvedPath).toLowerCase();
+      if (!shellOutput && detectMimeTypeFromExtension(resolvedPath)) {
+        const { data, metadata } = await readImageFile(resolvedPath, 5 * 1024 * 1024);
+        return ok({
+          path: resolvedPath,
+          content: "Image attachment",
+          image: { type: "image", data, mimeType: metadata.mimeType },
+          totalLines: 1,
+          startLine: 1,
+          endLine: 1,
+          linesRead: { start: 1, end: 1 },
+          hasMoreLines: false,
+        });
+      }
+      const document = !shellOutput && [".pdf", ".docx", ".xlsx"].includes(format);
       let totalLines: number;
       let selectedContent: string;
-      if (!sizeCheck.ok) {
+      if (!document && !sizeCheck.ok) {
         if (effectiveStart === undefined && effectiveEnd === undefined)
           return fail(sizeCheck.error);
         effectiveStart ??= 1;
@@ -321,10 +382,18 @@ export const readFileTool = defineTool({
         totalLines = range.totalLines;
         selectedContent = range.content;
       } else {
-        const text = file ? await file.readFile("utf8") : await readFile(resolvedPath, "utf8");
+        const text = document
+          ? await extractDocument(resolvedPath, format, ctx.abortSignal)
+          : decodeText(file ? await file.readFile() : await readFile(resolvedPath));
+        if (document && text.length > MAX_FILE_SIZE_BYTES && effectiveEnd === undefined)
+          effectiveEnd = (effectiveStart ?? 1) + 499;
         const lines = text.split("\n");
         totalLines = lines.length;
+        if (document && effectiveEnd !== undefined)
+          effectiveEnd = Math.min(lines.length, effectiveEnd);
         selectedContent = lines.slice((effectiveStart ?? 1) - 1, effectiveEnd).join("\n");
+        if (document && selectedContent.length > MAX_FILE_SIZE_BYTES)
+          return fail("Requested document section is too large. Select fewer lines.");
       }
 
       // Validate and normalize line range

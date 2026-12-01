@@ -1,114 +1,99 @@
-/**
- * Image Paste Hook
- *
- * Handles pasting images from clipboard into the TUI.
- * Placeholder implementation - to be expanded.
- *
- * @module tui/hooks/useImagePaste
- */
-
-import { useCallback, useState } from "react";
-
-// =============================================================================
-// Types
-// =============================================================================
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createVisionService, type ImageMimeType } from "@vellum/core";
+import { useRef, useState } from "react";
 
 export interface PastedImage {
-  /** Image data as base64 */
   data: string;
-  /** MIME type of the image */
-  mimeType: string;
-  /** Image dimensions */
-  width?: number;
-  height?: number;
-  /** File name if available */
-  filename?: string;
+  mimeType: ImageMimeType;
 }
+const maxBytes = 5 * 1024 * 1024;
+const execute = promisify(execFile);
 
-export interface UseImagePasteOptions {
-  /** Whether image paste is enabled */
-  enabled?: boolean;
-  /** Callback when image is pasted */
-  onImagePaste?: (image: PastedImage) => void;
-  /** Maximum image size in bytes */
-  maxSize?: number;
-  /** Allowed MIME types */
-  allowedTypes?: string[];
-}
-
-export interface UseImagePasteResult {
-  /** Last pasted image */
-  pastedImage: PastedImage | null;
-  /** Whether paste is in progress */
-  isPasting: boolean;
-  /** Any error that occurred */
-  error: Error | null;
-  /** Clear the pasted image */
-  clear: () => void;
-  /** Handle paste event manually */
-  handlePaste: (data: string, mimeType: string) => void;
-}
-
-// =============================================================================
-// Hook
-// =============================================================================
-
-/**
- * Hook to handle image pasting from clipboard
- */
-export function useImagePaste(options: UseImagePasteOptions = {}): UseImagePasteResult {
-  const { enabled = true, onImagePaste, maxSize, allowedTypes } = options;
-  const [pastedImage, setPastedImage] = useState<PastedImage | null>(null);
-  const [isPasting, setIsPasting] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
-
-  const clear = useCallback(() => {
-    setPastedImage(null);
-    setError(null);
-  }, []);
-
-  const handlePaste = useCallback(
-    (data: string, mimeType: string) => {
-      if (!enabled) return;
-
-      setIsPasting(true);
-      setError(null);
-
-      try {
-        // Validate MIME type
-        if (allowedTypes && !allowedTypes.includes(mimeType)) {
-          throw new Error(`Unsupported image type: ${mimeType}`);
-        }
-
-        // Validate size
-        const sizeInBytes = (data.length * 3) / 4; // Approximate base64 decode size
-        if (maxSize && sizeInBytes > maxSize) {
-          throw new Error(`Image too large: ${sizeInBytes} bytes (max: ${maxSize})`);
-        }
-
-        const image: PastedImage = {
-          data,
-          mimeType,
-        };
-
-        setPastedImage(image);
-        onImagePaste?.(image);
-      } catch (err) {
-        setError(err instanceof Error ? err : new Error(String(err)));
-      } finally {
-        setIsPasting(false);
-      }
-    },
-    [enabled, onImagePaste, maxSize, allowedTypes]
+async function clipboardPng(): Promise<Buffer> {
+  const options = {
+    encoding: "buffer",
+    windowsHide: true,
+    timeout: 5000,
+    maxBuffer: 7 * 1024 * 1024,
+  } as const;
+  if (process.platform === "win32") {
+    const script =
+      "Add-Type -AssemblyName System.Windows.Forms; $img=[Windows.Forms.Clipboard]::GetImage(); if($img){$s=[IO.MemoryStream]::new(); $img.Save($s,[Drawing.Imaging.ImageFormat]::Png); [Console]::Write([Convert]::ToBase64String($s.ToArray())); $s.Dispose(); $img.Dispose()}";
+    const { stdout } = await execute(
+      "powershell.exe",
+      ["-NoProfile", "-STA", "-NonInteractive", "-Command", script],
+      options
+    );
+    return Buffer.from(stdout.toString(), "base64");
+  }
+  if (process.platform === "darwin") {
+    const script =
+      "ObjC.import('AppKit'); var data=$.NSPasteboard.generalPasteboard.dataForType($.NSPasteboardTypePNG); data.isNil() ? '' : ObjC.unwrap(data.base64EncodedStringWithOptions(0))";
+    const { stdout } = await execute("osascript", ["-l", "JavaScript", "-e", script], options);
+    return Buffer.from(stdout.toString().trim(), "base64");
+  }
+  if (process.env.WAYLAND_DISPLAY) {
+    const { stdout } = await execute("wl-paste", ["--no-newline", "--type", "image/png"], options);
+    return stdout;
+  }
+  const { stdout } = await execute(
+    "xclip",
+    ["-selection", "clipboard", "-target", "image/png", "-out"],
+    options
   );
-
-  return {
-    pastedImage,
-    isPasting,
-    error,
-    clear,
-    handlePaste,
-  };
+  return stdout;
 }
 
-export default useImagePaste;
+/** Read the clipboard only after an explicit paste key; bracketed text paste can carry a data URI. */
+export function useImagePaste() {
+  const [images, setImages] = useState<PastedImage[]>([]);
+  const [error, setError] = useState("");
+  const current = useRef<PastedImage[]>([]);
+  const generation = useRef(0);
+
+  function attach(data: string) {
+    if (
+      !data ||
+      current.current.reduce((n, i) => n + i.data.length, data.length) >
+        Math.ceil((maxBytes * 4) / 3) + 4
+    ) {
+      setError("Clipboard image unavailable or attachment size exceeds 5 MiB.");
+      return;
+    }
+    const result = createVisionService().validateBase64(data);
+    if (!result.valid || !result.metadata) {
+      setError("Clipboard does not contain a supported image.");
+      return;
+    }
+    current.current = [...current.current, { data, mimeType: result.metadata.mimeType }];
+    setImages(current.current);
+    setError("");
+  }
+  async function pasteClipboard() {
+    const attempt = ++generation.current;
+    try {
+      const data = await clipboardPng();
+      if (generation.current === attempt) attach(data.toString("base64"));
+    } catch {
+      if (generation.current === attempt)
+        setError("Image clipboard unavailable. Paste a PNG, JPEG, GIF or WebP data URI.");
+    }
+  }
+  function take() {
+    generation.current++;
+    const pending = current.current;
+    current.current = [];
+    setImages([]);
+    setError("");
+    return pending;
+  }
+  function pasteDataUri(raw: string) {
+    if (!/^data:image\//i.test(raw)) return false;
+    const header = /^data:image\/(?:png|jpeg|gif|webp);base64,/i.exec(raw);
+    if (header) attach(raw.slice(header[0].length).trim());
+    else setError("Unsupported image data URI.");
+    return true;
+  }
+  return { images, error, take, pasteDataUri, pasteClipboard };
+}

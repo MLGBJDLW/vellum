@@ -202,3 +202,14 @@ export function translate(key: string, options?: Record<string, string | number>
   const t = createTranslationFunction(globalLocale);
   return t(key, options);
 }
+
+/** Preserve supplied descriptions for extensions and untranslated commands. */
+export function commandDescription(
+  command: { name: string; kind: string; description: string },
+  locale = globalLocale
+): string {
+  const dict = TRANSLATIONS[locale];
+  return command.kind === "builtin" && dict
+    ? (getNestedValue(dict, `commands.descriptions.${command.name}`) ?? command.description)
+    : command.description;
+}

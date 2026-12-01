@@ -7,11 +7,15 @@ import {
   CODING_MODES,
   type CodingMode,
   OnboardingWizard as CoreOnboardingWizard,
+  createDefaultPermissionChecker,
   createModeManager,
   LLM,
   normalizeMode,
+  PathTrustManager,
+  policyToTrustPreset,
   SANDBOX_POLICIES,
   type SandboxPolicy,
+  TrustPresetManager,
 } from "@vellum/core";
 import {
   getDefaultModelId,
@@ -35,6 +39,7 @@ import {
 } from "./commands/credentials.js";
 import { executeInit } from "./commands/init.js";
 import { createLspCommand } from "./commands/lsp.js";
+import { getSavedApprovalPolicy } from "./commands/permissions.js";
 import { getRoleManager } from "./commands/role.js";
 import { handleRun } from "./commands/run.js";
 import {
@@ -233,6 +238,43 @@ function parseProvider(value: string): string {
 
 program.name("vellum").description("Your personal AI assistant").version(version);
 
+async function resolveChatModel(options: { provider: string; model?: string }, command: Command) {
+  let effectiveProvider = options.provider;
+  let effectiveModel = options.model;
+
+  try {
+    const wizard = new CoreOnboardingWizard();
+    const loadResult = await wizard.loadState();
+    if (loadResult.ok) {
+      const userConfig = wizard.generateConfig();
+      if (userConfig.provider && command.getOptionValueSource("provider") !== "cli") {
+        effectiveProvider = userConfig.provider;
+      }
+      if (userConfig.model && !options.model && effectiveProvider === userConfig.provider) {
+        effectiveModel = userConfig.model;
+      }
+    }
+  } catch {
+    // Use CLI defaults if config loading fails
+  }
+
+  effectiveModel ??= getDefaultModelId(effectiveProvider);
+  if (!effectiveModel) {
+    throw new Error(
+      `No default model for ${effectiveProvider}. Select a provider and model explicitly.`
+    );
+  }
+  const replacement = getModelReplacement(effectiveProvider, effectiveModel);
+  if (replacement) {
+    if (options.model)
+      throw new Error(`${effectiveProvider}/${effectiveModel} has retired. Use ${replacement}.`);
+    console.error(`[Vellum] ${effectiveModel} has retired; using ${replacement}.`);
+    effectiveModel = replacement;
+  }
+
+  return { provider: effectiveProvider, model: effectiveModel };
+}
+
 program
   .command("update")
   .alias("upgrade")
@@ -289,7 +331,7 @@ program
     undefined
   )
   // Theme selection
-  .option("--theme <theme>", "UI theme (dark|parchment|dracula|etc.)", "parchment")
+  .option("--theme <theme>", "UI theme (dark|parchment|dracula|etc.)")
   .option("--banner", "Show banner on startup", false)
   .action(async (options: ChatOptions, command: Command) => {
     // Headless run/delegate/resume own cancellation and await their final checkpoint.
@@ -299,7 +341,7 @@ program
       command.getOptionValueSource("mode") !== "cli" && process.env.VELLUM_MODE
         ? parseMode(process.env.VELLUM_MODE)
         : options.mode;
-    let effectiveApproval = options.approval;
+    let effectiveApproval = options.approval ?? getSavedApprovalPolicy();
 
     if (options.fullAuto) {
       effectiveApproval = "full-auto";
@@ -308,40 +350,10 @@ program
     // Initialize i18n before rendering (T019)
     initI18n({ cliLanguage: options.language });
 
-    // Load user's saved configuration from onboarding
-    // CLI flags override user config if explicitly provided
-    let effectiveProvider = options.provider;
-    let effectiveModel = options.model;
-
-    try {
-      const wizard = new CoreOnboardingWizard();
-      const loadResult = await wizard.loadState();
-      if (loadResult.ok) {
-        const userConfig = wizard.generateConfig();
-        if (userConfig.provider && command.getOptionValueSource("provider") !== "cli") {
-          effectiveProvider = userConfig.provider;
-        }
-        if (userConfig.model && !options.model && effectiveProvider === userConfig.provider) {
-          effectiveModel = userConfig.model;
-        }
-      }
-    } catch {
-      // Use CLI defaults if config loading fails
-    }
-
-    effectiveModel ??= getDefaultModelId(effectiveProvider);
-    if (!effectiveModel) {
-      throw new Error(
-        `No default model for ${effectiveProvider}. Select a provider and model explicitly.`
-      );
-    }
-    const replacement = getModelReplacement(effectiveProvider, effectiveModel);
-    if (replacement) {
-      if (options.model)
-        throw new Error(`${effectiveProvider}/${effectiveModel} has retired. Use ${replacement}.`);
-      console.error(`[Vellum] ${effectiveModel} has retired; using ${replacement}.`);
-      effectiveModel = replacement;
-    }
+    const { provider: effectiveProvider, model: effectiveModel } = await resolveChatModel(
+      options,
+      command
+    );
 
     // Create AgentLoop with real LLM provider
     let agentLoop: AgentLoop | undefined;
@@ -364,13 +376,20 @@ program
         requireSpecConfirmation: true,
       });
       const modeConfig = BUILTIN_CODING_MODES[effectiveMode];
+      const permissionChecker = createDefaultPermissionChecker({
+        trustManager: new TrustPresetManager({
+          workspacePath: () => process.cwd(),
+          isWorkspaceTrusted: (path) => PathTrustManager.getInstance().isTrusted(path),
+          cliPreset: policyToTrustPreset(effectiveApproval ?? modeConfig.approvalPolicy),
+        }),
+      });
 
       // One owner builds startup and replacement services, including the shared
       // parent/child tool container and each project's prompt and LSP watchers.
       const workspaceRuntime = new WorkspaceRuntime({
         getMode: () => modeManager.getCurrentMode(),
         getRole: () => getRoleManager()?.currentRole ?? options.role,
-        getPermissionChecker: () => agentLoop?.getConfig().permissionChecker,
+        getPermissionChecker: () => permissionChecker,
       });
       setShutdownCleanup(() => workspaceRuntime.dispose());
       const workspace = await workspaceRuntime.prepare(process.cwd(), { allowLspFailure: true });
@@ -387,8 +406,9 @@ program
         providerType: effectiveProvider,
         model: effectiveModel,
         cwd: process.cwd(),
-        projectRoot: process.cwd(),
+        projectRoot: workspace.projectRoot,
         interactive: true,
+        permissionChecker,
         orchestrator: workspace.orchestrator,
         promptBuilder: workspace.promptBuilder,
         prepareWorkspace: (cwd) => workspaceRuntime.prepare(cwd),
@@ -535,15 +555,11 @@ program
     ])
   )
   .addOption(new Option("--json", "Write a single JSON result to stdout").conflicts("outputFormat"))
-  .action(async (prompt: string | undefined, options) => {
-    const model = options.model ?? getDefaultModelId(options.provider);
-    if (!model) throw new Error(`No default model for ${options.provider}`);
-    const replacement = getModelReplacement(options.provider, model);
-    if (replacement)
-      throw new Error(`${options.provider}/${model} has retired. Use ${replacement}.`);
+  .action(async (prompt: string | undefined, options, command: Command) => {
+    const resolved = await resolveChatModel(options, command);
     await handleRun(prompt ?? "", {
       ...options,
-      model,
+      ...resolved,
       approval: options.fullAuto ? "full-auto" : options.approval,
       input: process.stdin.isTTY ? undefined : process.stdin,
     });

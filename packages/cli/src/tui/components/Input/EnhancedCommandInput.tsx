@@ -8,8 +8,9 @@
  * @module tui/components/Input/EnhancedCommandInput
  */
 
-import { Box, type Key } from "ink";
+import { Box, type Key, Text } from "ink";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { type PastedImage, useImagePaste } from "../../hooks/useImagePaste.js";
 import { useInputHistory } from "../../hooks/useInputHistory.js";
 import { useMentionAutocomplete } from "../../hooks/useMentionAutocomplete.js";
 import { useInput } from "../../hooks/useTerminalInput.js";
@@ -30,7 +31,7 @@ import { TextInput, type TextInputHandle } from "./TextInput.js";
 export interface EnhancedCommandInputProps {
   /** Callback when regular text message is submitted */
   readonly onShell?: (command: string) => void;
-  readonly onMessage: (text: string) => void;
+  readonly onMessage: (text: string, images?: PastedImage[]) => void;
   /** Callback when a slash command is submitted */
   readonly onCommand: (command: SlashCommand) => void;
   /** Available command names for validation (without slash prefix) */
@@ -283,7 +284,20 @@ export function EnhancedCommandInput({
 
   const shellHistory = useInputHistory();
   const { navigateHistory, resetNavigation } = shellMode ? shellHistory : chatHistory;
+  const attachments = useImagePaste();
   const handleEditorKey = (input: string, key: Key, draft: string) => {
+    if (!shellModeRef.current && key.ctrl && input.toLowerCase() === "v") {
+      void attachments.pasteClipboard();
+      return true;
+    }
+    if (
+      !draft &&
+      (attachments.images.length || attachments.error) &&
+      (key.escape || key.backspace)
+    ) {
+      attachments.take();
+      return true;
+    }
     const toggle = onShell && !draft && input === "~" && !key.ctrl && !key.meta;
     if (!toggle && !(shellModeRef.current && key.escape)) return false;
     shellModeRef.current = Boolean(toggle && !shellModeRef.current);
@@ -317,7 +331,7 @@ export function EnhancedCommandInput({
     (submittedValue: string) => {
       const trimmed = submittedValue.trim();
 
-      if (trimmed.length === 0) {
+      if (trimmed.length === 0 && !attachments.images.length) {
         return;
       }
 
@@ -339,10 +353,19 @@ export function EnhancedCommandInput({
         const command = parseSlashCommand(trimmed);
         onCommand(command);
       } else {
-        onMessage(trimmed);
+        const images = attachments.take();
+        if (images.length) onMessage(trimmed || "[Image attachment]", images);
+        else onMessage(trimmed);
       }
     },
-    [chatHistory.addToHistory, shellHistory.addToHistory, onShell, onCommand, onMessage]
+    [
+      attachments,
+      chatHistory.addToHistory,
+      shellHistory.addToHistory,
+      onShell,
+      onCommand,
+      onMessage,
+    ]
   );
 
   // History navigation only when no autocomplete is active
@@ -449,7 +472,12 @@ export function EnhancedCommandInput({
 
   return (
     <Box flexDirection="column" width="100%">
+      {!!attachments.images.length && (
+        <Text>{attachments.images.length} image(s) attached · Esc on an empty prompt clears</Text>
+      )}
+      {!!attachments.error && <Text>{attachments.error}</Text>}
       <TextInput
+        onPasteContent={shellMode ? undefined : attachments.pasteDataUri}
         ref={inputRef}
         value={value}
         onChange={handleChange}

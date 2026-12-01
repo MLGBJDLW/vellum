@@ -491,13 +491,26 @@ export class LspHub {
     return matching;
   }
 
-  /** Refresh already-running workspace servers without launching a process for an edit. */
+  /** Format diagnostics already published in this workspace for a chat mention. */
+  describeDiagnostics(): string {
+    const lines: string[] = [];
+    for (const { connection } of this.servers.values()) {
+      if (!connection?.isAlive()) continue;
+      for (const [uri, items] of connection.diagnosticsCache) {
+        for (const item of items)
+          lines.push(
+            `${uri}:${item.range.start.line + 1}:${item.range.start.character + 1} ${item.message}`
+          );
+      }
+    }
+    return lines.join("\n");
+  }
+
+  /** Report diagnostics using servers approved for this workspace. */
   async diagnosticsAfterWrite(filePath: string, before: string | undefined, after: string) {
     if (this.options.canStartServer && !this.options.canStartServer()) return;
-    const clients = this.resolveServersForFile(filePath).flatMap((id) => {
-      const client = this.servers.get(id)?.connection;
-      return client?.isAlive() ? [client] : [];
-    });
+    this.cache.clear();
+    const clients = await this.getConnectionsForFile(filePath);
     if (!clients.length) return;
     const reports = await Promise.all(
       clients.map((client) => client.errorsAfterWrite(filePath, before, after).catch(() => []))

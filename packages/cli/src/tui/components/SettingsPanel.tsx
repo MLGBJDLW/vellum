@@ -10,9 +10,11 @@
 import type { CodingMode } from "@vellum/core";
 import { loadConfig } from "@vellum/core";
 import { reasoningEffortSchema } from "@vellum/provider";
+import { getThemeNames, themes } from "@vellum/shared";
 import { Box, type DOMElement, Text } from "ink";
 import type React from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { getModeCommandsManager } from "../../commands/mode.js";
 import { getModelCommandConfig } from "../../commands/model.js";
 import {
   getThinkingEffortOptions,
@@ -34,7 +36,8 @@ import {
   setModeInSettings,
   setThemeInSettings,
 } from "../i18n/index.js";
-import { useTheme } from "../theme/index.js";
+import { useTUITranslation } from "../i18n/tui-namespace.js";
+import { type ThemeName, useTheme } from "../theme/index.js";
 import { Clickable, getVisibleClickBounds } from "./common/Clickable.js";
 import { TextInput } from "./Input/TextInput.js";
 
@@ -57,7 +60,7 @@ export interface SettingItem {
   readonly type: "string" | "number" | "boolean" | "select";
   readonly options?: readonly string[];
   readonly editable: boolean;
-  readonly onChange?: (value: string | number | boolean) => void;
+  readonly onChange?: (value: string | number | boolean) => void | Promise<void>;
 }
 
 /**
@@ -103,15 +106,6 @@ const CATEGORY_ICONS: Record<SettingCategory, string> = {
 /**
  * Category labels.
  */
-const CATEGORY_LABELS: Record<SettingCategory, string> = {
-  general: "General",
-  model: "Model",
-  mode: "Coding Mode",
-  theme: "Theme",
-  diff: "Diff View",
-  thinking: "Thinking",
-};
-
 // =============================================================================
 // Helper Hooks
 // =============================================================================
@@ -120,6 +114,8 @@ const CATEGORY_LABELS: Record<SettingCategory, string> = {
  * Get settings items for a category.
  */
 function useSettingsItems(category: SettingCategory, revision: number): SettingItem[] {
+  const themeContext = useTheme();
+  const { t } = useTUITranslation();
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reload persisted values after a successful settings edit.
   return useMemo(() => {
     // Load config
@@ -131,29 +127,29 @@ function useSettingsItems(category: SettingCategory, revision: number): SettingI
     const savedLanguage = getSavedLanguage();
     const diffViewMode = getDiffViewMode();
     const alternateBuffer = getAlternateBufferEnabled();
-    const themeFromSettings = getThemeFromSettings();
-    const modeFromSettings = getModeFromSettings();
+    const themeFromSettings = themeContext.themeName ?? getThemeFromSettings();
+    const modeFromSettings = getModeCommandsManager()?.getCurrentMode() ?? getModeFromSettings();
 
     switch (category) {
       case "general":
         return [
           {
             key: "workingDir",
-            label: "Working Directory",
+            label: t("settingsPanel.working_directory"),
             value: config?.workingDir ?? process.cwd(),
             type: "string",
             editable: false,
           },
           {
             key: "debug",
-            label: "Debug Mode",
+            label: t("settingsPanel.debug_mode"),
             value: config?.debug ?? false,
             type: "boolean",
             editable: false,
           },
           {
             key: "logLevel",
-            label: "Log Level",
+            label: t("settingsPanel.log_level"),
             value: config?.logLevel ?? "info",
             type: "select",
             options: ["debug", "info", "warn", "error"],
@@ -161,7 +157,7 @@ function useSettingsItems(category: SettingCategory, revision: number): SettingI
           },
           {
             key: "alternateBuffer",
-            label: "Alternate Buffer",
+            label: t("settingsPanel.alternate_buffer"),
             value: alternateBuffer ?? true,
             type: "boolean",
             editable: true,
@@ -169,7 +165,7 @@ function useSettingsItems(category: SettingCategory, revision: number): SettingI
           },
           {
             key: "language",
-            label: "Language",
+            label: t("settingsPanel.language"),
             value: savedLanguage ?? "auto",
             type: "string",
             editable: false,
@@ -180,28 +176,28 @@ function useSettingsItems(category: SettingCategory, revision: number): SettingI
         return [
           {
             key: "provider",
-            label: "Provider",
+            label: t("settingsPanel.provider"),
             value: modelSettings?.provider ?? config?.llm?.provider ?? "anthropic",
             type: "string",
             editable: false,
           },
           {
             key: "model",
-            label: "Model",
+            label: t("settingsPanel.model"),
             value: modelSettings?.modelId ?? config?.llm?.model ?? "claude-sonnet-4-6",
             type: "string",
             editable: false,
           },
           {
             key: "maxTokens",
-            label: "Max Tokens",
+            label: t("settingsPanel.max_tokens"),
             value: config?.llm?.maxTokens ?? 4096,
             type: "number",
             editable: false,
           },
           {
             key: "temperature",
-            label: "Temperature",
+            label: t("settingsPanel.temperature"),
             value: config?.llm?.temperature ?? 0.7,
             type: "number",
             editable: false,
@@ -212,12 +208,20 @@ function useSettingsItems(category: SettingCategory, revision: number): SettingI
         return [
           {
             key: "codingMode",
-            label: "Coding Mode",
+            label: t("settingsPanel.coding_mode"),
             value: modeFromSettings ?? "orch",
             type: "select",
             options: ["orch", "vibe", "plan", "spec"],
             editable: true,
-            onChange: (v) => setModeInSettings(v as CodingMode),
+            onChange: async (v) => {
+              const mode = v as CodingMode;
+              const manager = getModeCommandsManager();
+              if (
+                !manager ||
+                (await manager.switchMode(mode, { skipConfirmation: mode === "spec" })).success
+              )
+                setModeInSettings(mode);
+            },
           },
         ];
 
@@ -225,16 +229,19 @@ function useSettingsItems(category: SettingCategory, revision: number): SettingI
         return [
           {
             key: "theme",
-            label: "Theme",
+            label: t("settingsPanel.theme"),
             value: themeFromSettings ?? config?.theme ?? "dark",
             type: "select",
-            options: ["dark", "light", "parchment", "dracula", "solarized-dark", "solarized-light"],
+            options: getThemeNames(),
             editable: true,
-            onChange: (v) => setThemeInSettings(v as string),
+            onChange: (v) => {
+              themeContext.setTheme(themes[v as ThemeName]);
+              setThemeInSettings(v as string);
+            },
           },
           {
             key: "vimMode",
-            label: "Vim Mode",
+            label: t("settingsPanel.vim_mode"),
             value: false, // Vim mode is managed via /vim command
             type: "boolean",
             editable: false,
@@ -245,7 +252,7 @@ function useSettingsItems(category: SettingCategory, revision: number): SettingI
         return [
           {
             key: "viewMode",
-            label: "Diff View Mode",
+            label: t("settingsPanel.diff_view_mode"),
             value: diffViewMode ?? config?.diffViewMode ?? "unified",
             type: "select",
             options: ["unified", "side-by-side"],
@@ -260,7 +267,7 @@ function useSettingsItems(category: SettingCategory, revision: number): SettingI
         return [
           {
             key: "reasoningEffort",
-            label: "Reasoning effort",
+            label: t("settingsPanel.reasoning_effort"),
             type: "select",
             value: getThinkingState().reasoningEffort ?? "auto",
             options: ["auto", ...choices],
@@ -273,7 +280,7 @@ function useSettingsItems(category: SettingCategory, revision: number): SettingI
       default:
         return [];
     }
-  }, [category, revision]);
+  }, [category, revision, themeContext, t]);
 }
 
 // =============================================================================
@@ -291,6 +298,7 @@ function CategoryTab({
   isSelected: boolean;
 }): React.ReactElement {
   const { theme } = useTheme();
+  const { t } = useTUITranslation();
 
   return (
     <Box paddingX={1}>
@@ -299,7 +307,7 @@ function CategoryTab({
         bold={isSelected}
         underline={isSelected}
       >
-        {CATEGORY_ICONS[category]} {CATEGORY_LABELS[category]}
+        {CATEGORY_ICONS[category]} {t(`settingsPanel.categories.${category}`)}
       </Text>
     </Box>
   );
@@ -380,7 +388,7 @@ function SettingRow({
  * - Category navigation with left/right arrows or Tab
  * - Setting navigation with up/down arrows or j/k
  * - Enter to edit (for editable settings)
- * - Esc to close panel or cancel edit
+ * - Esc closes the panel or cancels editing
  * - Saved defaults for future sessions; current session controls remain in the footer
  *
  * @example
@@ -407,6 +415,7 @@ export function SettingsPanel({
   initialCategory = "general",
 }: SettingsPanelProps): React.ReactElement {
   const { theme } = useTheme();
+  const { t } = useTUITranslation();
 
   // State
   const [categoryIndex, setCategoryIndex] = useState(() =>
@@ -464,7 +473,7 @@ export function SettingsPanel({
   }, [items, selectedIndex]);
 
   const confirmEdit = useCallback(
-    (editValue: string) => {
+    async (editValue: string) => {
       const item = items[selectedIndex];
       if (!item?.editable || !item.onChange) {
         setIsEditing(false);
@@ -496,7 +505,7 @@ export function SettingsPanel({
           break;
       }
 
-      item.onChange(newValue);
+      await item.onChange(newValue);
       refreshSettings((revision) => revision + 1);
       setIsEditing(false);
     },
@@ -508,18 +517,18 @@ export function SettingsPanel({
   }, []);
 
   const cycleValue = useCallback(
-    (index = selectedIndex) => {
+    async (index = selectedIndex) => {
       const item = items[index];
       if (!item?.editable || !item.onChange) return;
 
       if (item.type === "boolean") {
-        item.onChange(!item.value);
+        await item.onChange(!item.value);
       } else if (item.type === "select" && item.options) {
         const currentIdx = item.options.indexOf(String(item.value));
         const nextIdx = (currentIdx + 1) % item.options.length;
         const nextValue = item.options[nextIdx];
         if (nextValue !== undefined) {
-          item.onChange(nextValue);
+          await item.onChange(nextValue);
         }
       }
       refreshSettings((revision) => revision + 1);
@@ -605,7 +614,7 @@ export function SettingsPanel({
       {/* Header */}
       <Box marginBottom={1}>
         <Text bold color={theme.colors.primary}>
-          ⚙️ Settings · saved defaults
+          ⚙️ {t("settingsPanel.heading")}
         </Text>
         <Box flexGrow={1} />
         <Clickable
@@ -615,14 +624,14 @@ export function SettingsPanel({
           onClick={() => onClose?.()}
         >
           <Text color={theme.colors.muted} dimColor>
-            Esc to close
+            {t("settingsPanel.close")}
           </Text>
         </Clickable>
       </Box>
 
       <Box flexDirection="column" marginBottom={1}>
-        <Text color={theme.colors.muted}>Edits save defaults for the next session.</Text>
-        <Text color={theme.colors.muted}>Current mode and Thinking: use footer controls.</Text>
+        <Text color={theme.colors.muted}>{t("settingsPanel.scope")}</Text>
+        <Text color={theme.colors.muted}>{t("settingsPanel.live")}</Text>
       </Box>
 
       {/* Category Tabs */}
@@ -693,16 +702,16 @@ export function SettingsPanel({
               enabled={isActive}
               onClick={() => confirmEdit(editValue)}
             >
-              <Text color={theme.colors.muted}>Enter: confirm</Text>
+              <Text color={theme.colors.muted}>{t("settingsPanel.confirm")}</Text>
             </Clickable>
             <Clickable id="settings-cancel" width="auto" enabled={isActive} onClick={cancelEdit}>
-              <Text color={theme.colors.muted}>Esc: cancel</Text>
+              <Text color={theme.colors.muted}>{t("settingsPanel.cancel")}</Text>
             </Clickable>
           </Box>
         ) : (
           <Box gap={1} flexWrap="wrap">
             <Text color={theme.colors.muted} dimColor>
-              ←/→: category | ↑/↓: navigate
+              {t("settingsPanel.navigation")}
             </Text>
             <Clickable
               id="settings-edit"
@@ -710,7 +719,7 @@ export function SettingsPanel({
               enabled={isActive && !!items[selectedIndex]?.editable}
               onClick={startEdit}
             >
-              <Text color={theme.colors.muted}>Enter: edit</Text>
+              <Text color={theme.colors.muted}>{t("settingsPanel.edit")}</Text>
             </Clickable>
             <Clickable
               id="settings-toggle"
@@ -718,7 +727,7 @@ export function SettingsPanel({
               enabled={isActive && !!items[selectedIndex]?.editable}
               onClick={() => cycleValue()}
             >
-              <Text color={theme.colors.muted}>Space: toggle</Text>
+              <Text color={theme.colors.muted}>{t("settingsPanel.toggle")}</Text>
             </Clickable>
           </Box>
         )}

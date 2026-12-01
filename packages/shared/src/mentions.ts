@@ -169,7 +169,7 @@ export function parseMentions(text: string): Mention[] {
     const value = match[2] ?? "";
 
     // Calculate actual start (skip leading whitespace if present)
-    const leadingWhitespace = fullMatch.startsWith(" ") || fullMatch.startsWith("\t") ? 1 : 0;
+    const leadingWhitespace = fullMatch.indexOf("@");
     const atIndex = match.index + leadingWhitespace;
 
     // Build the raw mention string (without leading whitespace)

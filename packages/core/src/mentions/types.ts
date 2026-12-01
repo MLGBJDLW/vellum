@@ -18,6 +18,7 @@ import type { Mention, MentionType } from "@vellum/shared";
 export interface MentionExpansion {
   /** The original mention that was expanded */
   readonly mention: Mention;
+  readonly image?: import("../session/message.js").SessionImagePart;
   /** The expanded content (file contents, diff, etc.) */
   readonly content: string;
   /** Whether expansion was successful */

@@ -60,6 +60,7 @@ export {
   CommandHistory,
   type HistoryEntry,
   type HistoryExpansionResult,
+  maskHistorySecrets,
 } from "./history.js";
 // Session List Service (T016)
 export {

@@ -1,3 +1,4 @@
+import { commandDescription } from "../../tui/i18n/tui-namespace.js";
 /**
  * Help Command
  *
@@ -63,13 +64,13 @@ function formatCommandList(registry: CommandRegistry): string {
 
     for (const cmd of sortedCmds) {
       const aliases = cmd.aliases?.length ? ` (${cmd.aliases.join(", ")})` : "";
-      lines.push(`  /${cmd.name}${aliases} - ${cmd.description}`);
+      lines.push(`  /${cmd.name}${aliases} - ${commandDescription(cmd)}`);
     }
   }
 
   // Add shell mode hint
   lines.push("\n\n💡 Quick Tips:");
-  lines.push("  • Type !<command> to execute shell commands directly (e.g., !ls, !git status)");
+  lines.push("  • Type ~<command> to execute shell commands directly (e.g., ~ls, ~git status)");
   lines.push("  • Use @file to mention files in your prompt");
   lines.push("  • Press Tab for autocomplete");
 
@@ -116,7 +117,7 @@ function formatCommandHelp(cmd: SlashCommand): string {
 
   // Header
   lines.push(`📖 /${cmd.name}`);
-  lines.push(`   ${cmd.description}\n`);
+  lines.push(`   ${commandDescription(cmd)}\n`);
 
   // Aliases
   if (cmd.aliases?.length) {
@@ -171,7 +172,7 @@ function formatCategoryHelp(category: CommandCategory, registry: CommandRegistry
   for (const cmd of sortedCmds) {
     const aliases = cmd.aliases?.length ? ` (${cmd.aliases.join(", ")})` : "";
     lines.push(`  /${cmd.name}${aliases}`);
-    lines.push(`    ${cmd.description}`);
+    lines.push(`    ${commandDescription(cmd)}`);
   }
 
   lines.push("\n\nUse /help <command> for detailed help on a specific command.");

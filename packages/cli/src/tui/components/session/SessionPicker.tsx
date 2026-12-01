@@ -1,3 +1,4 @@
+import { useTUITranslation } from "../../i18n/tui-namespace.js";
 /**
  * SessionPicker Component (T056)
  *
@@ -173,6 +174,7 @@ export function SessionPicker({
   onClose,
   isOpen,
 }: SessionPickerProps): React.JSX.Element | null {
+  const { t } = useTUITranslation();
   const { theme } = useTheme();
 
   // Track selection index
@@ -387,16 +389,16 @@ export function SessionPicker({
         paddingY={1}
       >
         <Text color={textColor} bold>
-          {getIcons().plan} Select Session
+          {getIcons().plan} {t("sessionPicker.heading")}
         </Text>
         <Box marginY={1}>
           <Text color={mutedColor} italic>
-            No sessions available
+            {t("sessionPicker.empty")}
           </Text>
         </Box>
         <Clickable id="session-picker-empty-close" onClick={handleClose} enabled={isOpen}>
           <Text color={mutedColor} dimColor>
-            Press <Text bold>Esc</Text> or <Text bold>q</Text> to close
+            {t("sessionPicker.closeHint")}
           </Text>
         </Clickable>
       </Box>
@@ -416,7 +418,7 @@ export function SessionPicker({
         {/* Header */}
         <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
           <Text color={textColor} bold>
-            {getIcons().plan} Select Session ({sessions.length})
+            {getIcons().plan} {t("sessionPicker.heading")} ({sessions.length})
           </Text>
           <Box flexDirection="row" gap={1}>
             {canScrollUp && <Text color={mutedColor}>↑</Text>}
@@ -455,7 +457,7 @@ export function SessionPicker({
         {/* Footer with keybindings */}
         <Box marginTop={1} flexDirection="row" gap={2}>
           <Text color={mutedColor} dimColor>
-            <Text bold>j/k</Text> navigate
+            <Text bold>j/k</Text> {t("sessionPicker.navigate")}
           </Text>
           <Clickable
             id="session-picker-select"
@@ -464,12 +466,12 @@ export function SessionPicker({
             onClick={() => handleSelect()}
           >
             <Text color={mutedColor} dimColor>
-              <Text bold>Enter</Text> select
+              <Text bold>Enter</Text> {t("sessionPicker.select")}
             </Text>
           </Clickable>
           <Clickable id="session-picker-close" width="auto" enabled={isOpen} onClick={handleClose}>
             <Text color={mutedColor} dimColor>
-              <Text bold>Esc/q</Text> close
+              <Text bold>Esc/q</Text> {t("sessionPicker.close")}
             </Text>
           </Clickable>
         </Box>

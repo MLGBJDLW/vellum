@@ -121,6 +121,7 @@ export class CommandRegistry {
       "tools",
       "config",
       "debug",
+      "workflow",
     ];
     for (const category of categories) {
       this.categoryIndex.set(category, new Set());

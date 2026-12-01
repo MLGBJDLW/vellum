@@ -90,7 +90,7 @@ To clear the conversation history and start fresh:
 
 Try typing: /clear
 
-This clears the display but keeps your session active.
+Your previous conversation remains available through /resume.
       `.trim(),
       action: "command",
       command: "/clear",
@@ -102,17 +102,10 @@ This clears the display but keeps your session active.
       id: "basics-mode",
       title: "Understanding Modes",
       content: `
-**Coding Modes**
+**Workflows**
 
-Vellum has different modes for different tasks:
-
-• **code** - General coding assistance
-• **architect** - System design and architecture
-• **debug** - Focused debugging help
-• **explain** - Code explanations
-• **review** - Code review
-
-Use /mode to see current mode or switch modes.
+Use /orch for research, writing, analysis and coding. The assistant can plan
+and delegate work as needed. Use /mode to see available workflows.
       `.trim(),
       action: "read",
       hint: "Try /mode to see your current mode",

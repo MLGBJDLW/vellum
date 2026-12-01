@@ -22,10 +22,10 @@ import type { CommandContext, CommandResult, SlashCommand } from "../types.js";
  */
 export const clearCommand: SlashCommand = {
   name: "clear",
-  description: "Clear the terminal screen",
+  description: "Start a new chat and keep the previous session",
   kind: "builtin",
   category: "system",
-  aliases: ["cls"],
+  aliases: ["cls", "new"],
   examples: ["/clear - Clear the screen"],
 
   execute: async (_ctx: CommandContext): Promise<CommandResult> => {

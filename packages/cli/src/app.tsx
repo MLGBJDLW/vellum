@@ -15,19 +15,24 @@ import type {
   ToolRegistry,
 } from "@vellum/core";
 import {
+  addCheckpoint,
   BUILTIN_CODING_MODES,
   calculateCostBreakdown,
+  createCheckpoint,
   createCostService,
   createModeManager,
   createRoleManager,
   createSession,
   createToolRegistry,
   createUserMessage,
+  DefaultPermissionChecker,
   executeShell,
+  expandAllMentions,
   getTextContent,
   loadSessionTodos,
   PathTrustManager,
   ProjectMemoryService,
+  policyToTrustPreset,
   registerAllBuiltinTools,
   registerGitTools,
   SearchService,
@@ -127,6 +132,7 @@ import {
 import { modeSlashCommands } from "./commands/mode.js";
 import { switchToModel } from "./commands/model.js";
 import { mouseSlashCommands } from "./commands/mouse.js";
+import { createPermissionsCommand } from "./commands/permissions.js";
 import { roleSlashCommands } from "./commands/role.js";
 import { getThinkingEffortOptions } from "./commands/think.js";
 import { createToolModeCommand } from "./commands/tool-mode.js";
@@ -137,10 +143,11 @@ import {
   type ReleaseStatus,
 } from "./commands/update.js";
 import { getWorkspaceLspHub } from "./lsp-runtime.js";
+import { createInteractiveAskHandler } from "./mcp-runtime.js";
 import { getOrchestrator } from "./orchestrator-singleton.js";
-import { getShutdownCleanup, setShutdownCleanup } from "./shutdown.js";
+import { executeShutdownCleanup, getShutdownCleanup, setShutdownCleanup } from "./shutdown.js";
 import { useAgentAdapter } from "./tui/adapters/agent-adapter.js";
-import { toUIMessages } from "./tui/adapters/message-adapter.js";
+import { toSessionMessages, toUIMessages } from "./tui/adapters/message-adapter.js";
 import {
   createMemorySessionStorage,
   type SessionStorage,
@@ -215,7 +222,7 @@ import {
   initializeEnterprise,
   shutdownEnterprise,
 } from "./tui/enterprise-integration.js";
-import { type PersistenceStatus, usePersistence } from "./tui/hooks/index.js";
+import type { PersistenceStatus } from "./tui/hooks/index.js";
 import { useAlternateBuffer } from "./tui/hooks/useAlternateBuffer.js";
 import { useBacktrack } from "./tui/hooks/useBacktrack.js";
 import { useCopyMode } from "./tui/hooks/useCopyMode.js";
@@ -223,6 +230,7 @@ import { useDesktopNotification } from "./tui/hooks/useDesktopNotification.js";
 import { useFileChangeStats } from "./tui/hooks/useFileChangeStats.js";
 import { useGitStatus } from "./tui/hooks/useGitStatus.js";
 import { type HotkeyDefinition, useHotkeys } from "./tui/hooks/useHotkeys.js";
+import type { PastedImage } from "./tui/hooks/useImagePaste.js";
 import { useInputHistory } from "./tui/hooks/useInputHistory.js";
 import { useKittyKeyboard } from "./tui/hooks/useKittyKeyboard.js";
 import { useModeShortcuts } from "./tui/hooks/useModeShortcuts.js";
@@ -240,9 +248,13 @@ import { translate } from "./tui/i18n/index.js";
 import {
   getAlternateBufferEnabled,
   getBannerSeen,
+  getThemeFromSettings,
+  loadSettings,
   setBannerSeen as saveBannerSeen,
+  saveSettings,
   setThemeInSettings,
 } from "./tui/i18n/settings-integration.js";
+import { commandDescription, useTUITranslation } from "./tui/i18n/tui-namespace.js";
 // Metrics integration
 import {
   attachToolLifecycleMetrics,
@@ -278,19 +290,6 @@ function approvalPolicyToTrustMode(policy: ApprovalPolicy): TrustMode {
       return "full";
     default:
       throw new Error(`Unknown approval policy: ${policy}`);
-  }
-}
-
-function getDefaultApprovalPolicyForMode(mode: CodingMode): ApprovalPolicy {
-  switch (mode) {
-    case "orch":
-      return "auto-edit";
-    case "vibe":
-      return "full-auto";
-    case "plan":
-      return "auto-edit";
-    case "spec":
-      return "suggest";
   }
 }
 
@@ -441,6 +440,16 @@ function createCommandRegistry(): CommandRegistry {
   // Register core system commands
   registry.register(helpCommand);
   registry.register(clearCommand);
+  registry.register({
+    name: "undo",
+    category: "session",
+    kind: "builtin",
+    description: "Undo the last conversation change",
+    execute: async (ctx) => {
+      ctx.emit("session:undo");
+      return { kind: "success" };
+    },
+  });
   registry.register(exitCommand);
 
   // Register additional builtin commands
@@ -672,7 +681,7 @@ export function App({
   agentLoop: agentLoopProp,
   toolRegistry: toolRegistryProp,
   toolExecutor: toolExecutorProp,
-  theme = "parchment",
+  theme = (getThemeFromSettings() as ThemeName | undefined) ?? "parchment",
   banner,
   effectiveRole,
   initError,
@@ -746,9 +755,17 @@ function AppContent({
   initError,
 }: AppContentProps) {
   const { exit } = useInkApp();
+  const exitRequest = useRef<Promise<void> | null>(null);
+  const exitChat = useCallback(() => {
+    exitRequest.current ??= executeShutdownCleanup().then(
+      () => exit(),
+      (error: Error) => exit(error)
+    );
+    return exitRequest.current;
+  }, [exit]);
   const { state: applicationState, dispatch: dispatchApplication } = useApplicationState();
   const themeContext = useTheme();
-  const { messages, addMessage, clearMessages, setMessages, pendingMessage } = useMessages();
+  const { messages, addMessage, setMessages, pendingMessage } = useMessages();
   const [turnStatus, setTurnStatus] = useState<string>();
   const [isLoading, setIsLoading] = useState(false);
   const taskSubmissionRef = useRef<{ finished: Promise<void>; closing: boolean } | null>(null);
@@ -1372,6 +1389,7 @@ function AppContent({
   const previousTokenUsageRef = useRef({ inputTokens: 0, outputTokens: 0 });
   const saveCurrentSessionRef = useRef<(() => Promise<void>) | null>(null);
   const sessionSelectionRequestRef = useRef(0);
+  const lastShellOutput = useRef({ sessionId: "", output: "" });
   const shellRun = useRef<AbortController | null>(null);
   const sessionTransitionRef = useRef<Promise<void> | null>(null);
 
@@ -1532,6 +1550,7 @@ function AppContent({
 
         sessionCacheRef.current = updatedSession;
         await storage.save(updatedSession);
+        await searchServiceRef.current?.indexSession(updatedSession);
         await refreshSessions();
       },
 
@@ -1594,8 +1613,7 @@ function AppContent({
   // Session adapter for persistence with auto-save
   const {
     saveSession,
-    clearSession,
-    isSaving: _isSaving,
+    isSaving,
     isLoading: _isSessionLoading,
     error: sessionError,
   } = useSessionAdapter({
@@ -1636,53 +1654,105 @@ function AppContent({
   // Persistence Hook Integration
   // ==========================================================================
 
-  // Initialize persistence hook with advanced features
-  const persistence = usePersistence({
-    sessionId: activeSessionId,
-    storage: sessionStorage,
-    basicPersistenceEnabled: false,
-    storageManager: storageManagerRef.current ?? undefined,
-    enableAdvancedPersistence: !!storageManagerRef.current,
-    autoSave: true,
-    saveDebounceMs: 2000,
-    autoLoad: true,
-    onError: (error) => {
-      console.error("[persistence] Error:", error.message);
-      notifyError(`Persistence error: ${error.message}`);
-    },
-    onCheckpointCreated: (checkpointId) => {
-      announce(`Checkpoint created: ${checkpointId.slice(0, 8)}`);
-    },
-    onRollbackComplete: (success) => {
-      if (success) {
-        announce("Rollback complete");
-      } else {
-        notifyError("Rollback failed");
-      }
-    },
-  });
+  const snapshots = useSnapshots(workingDirectory);
+  const cachedSession =
+    sessionCacheRef.current?.metadata.id === activeSessionId ? sessionCacheRef.current : null;
+  const persistence = {
+    status: (sessionError
+      ? "error"
+      : isSaving
+        ? "saving"
+        : cachedSession
+          ? "saved"
+          : "idle") as PersistenceStatus,
+    lastSavedAt: cachedSession?.metadata.updatedAt ?? null,
+    unsavedCount: cachedSession
+      ? Math.max(0, messages.length - cachedSession.messages.length)
+      : messages.length,
+  };
 
-  // Set persistence ref for slash commands
   useEffect(() => {
+    const storage = storageManagerRef.current;
+    if (!storage || !storageReady) return;
+    const current = async () => {
+      await saveSession();
+      const session = sessionCacheRef.current;
+      if (!session || session.metadata.id !== activeSessionId) throw new Error("Session changed");
+      return session;
+    };
+    const commit = async (session: Session) => {
+      await storage.save(session);
+      sessionCacheRef.current = session;
+      await searchServiceRef.current?.indexSession(session);
+      await refreshSessions();
+    };
     setPersistenceRef({
-      status: persistence.status,
-      unsavedCount: persistence.unsavedCount,
-      checkpoints: persistence.checkpoints,
-      isAdvancedEnabled: persistence.isAdvancedEnabled,
-      createCheckpoint: persistence.createCheckpoint,
-      rollbackToCheckpoint: persistence.rollbackToCheckpoint,
-      deleteCheckpoint: persistence.deleteCheckpoint,
-      getMessagesToLose: persistence.getMessagesToLose,
-      forceSave: persistence.forceSave,
+      ...persistence,
+      checkpoints: cachedSession?.checkpoints ?? [],
+      isAdvancedEnabled: true,
+      forceSave: saveSession,
+      createCheckpoint: async (description) => {
+        const session = await current();
+        const snapshotHash = await snapshots.take(description);
+        const checkpoint = createCheckpoint(session, { description, snapshotHash });
+        await commit(addCheckpoint(session, checkpoint));
+        return checkpoint.id;
+      },
+      rollbackToCheckpoint: async (id) => {
+        const session = await current();
+        const index = session.checkpoints.findIndex((item) => item.id === id);
+        const checkpoint = session.checkpoints[index];
+        if (!checkpoint) return false;
+        if (checkpoint.snapshotHash) {
+          const restored = await snapshots.restore(checkpoint.snapshotHash);
+          if (!restored.success) throw new Error(restored.error ?? "Unable to restore files");
+        }
+        const restored = session.messages.slice(0, checkpoint.messageIndex);
+        agentLoopProp?.replaceSession(activeSessionId, restored);
+        setMessages(toUIMessages(restored));
+        await commit(
+          updateSessionMetadata(
+            {
+              ...session,
+              messages: restored,
+              checkpoints: session.checkpoints.slice(0, index + 1),
+            },
+            { messageCount: restored.length }
+          )
+        );
+        return true;
+      },
+      deleteCheckpoint: async (id) => {
+        const session = await current();
+        if (!session.checkpoints.some((item) => item.id === id)) return false;
+        await commit({
+          ...session,
+          checkpoints: session.checkpoints.filter((item) => item.id !== id),
+        });
+        return true;
+      },
+      getMessagesToLose: (id) =>
+        Math.max(
+          0,
+          (cachedSession?.messages.length ?? 0) -
+            (cachedSession?.checkpoints.find((item) => item.id === id)?.messageIndex ?? 0)
+        ),
     });
     return () => setPersistenceRef(null);
-  }, [persistence]);
+  });
 
   // ==========================================================================
   // FIX 4: Real Todo and Memory Data
   // ==========================================================================
 
-  const { executions, pendingApproval, approveExecution, rejectExecution, approveAll } = useTools();
+  const {
+    executions,
+    pendingApproval,
+    approveExecution,
+    rejectExecution,
+    approveAll,
+    permissionAskHandler,
+  } = useTools();
   const pendingApprovalCountRef = useRef(pendingApproval.length);
 
   useEffect(() => {
@@ -1802,20 +1872,52 @@ function AppContent({
     return unsubscribe;
   }, []);
 
-  const effectiveApprovalPolicy = useMemo<ApprovalPolicy>(() => {
-    if (_approval) {
-      return _approval;
-    }
-    // Fall back to mode-specific defaults.
-    // Using explicit mapping avoids assumptions about ModeManager's internal config.
-    return getDefaultApprovalPolicyForMode(currentMode);
-  }, [_approval, currentMode]);
-
-  const trustMode = useMemo<TrustMode>(
-    () => approvalPolicyToTrustMode(effectiveApprovalPolicy),
-    [effectiveApprovalPolicy]
+  const [approvalOverride, setApprovalOverride] = useState(_approval);
+  const requestedApproval = approvalOverride ?? BUILTIN_CODING_MODES[currentMode].approvalPolicy;
+  const checker = agentLoopProp?.getConfig?.().permissionChecker;
+  const permissionChecker = checker instanceof DefaultPermissionChecker ? checker : undefined;
+  const savedApprovals = useRef(new WeakMap<object, Set<string>>());
+  useEffect(() => {
+    permissionChecker?.trustManager.setCliPreset(policyToTrustPreset(requestedApproval));
+    permissionChecker?.sessionManager.clear();
+    savedApprovals.current = new WeakMap();
+  }, [permissionChecker, requestedApproval]);
+  useEffect(() => {
+    if (!permissionChecker) return;
+    const handler = createInteractiveAskHandler(
+      permissionAskHandler,
+      mcpContext.hub,
+      () => savedApprovals.current
+    );
+    permissionChecker.setAskHandler(handler);
+    return () => permissionChecker.setAskHandler(undefined);
+  }, [permissionChecker, permissionAskHandler, mcpContext.hub]);
+  useEffect(() => {
+    savedApprovals.current = new WeakMap();
+  }, []);
+  const requestedRef = useRef(requestedApproval);
+  requestedRef.current = requestedApproval;
+  const applyApproval = useRef((policy: ApprovalPolicy): string => policy);
+  applyApproval.current = (policy) => {
+    permissionChecker?.trustManager.setCliPreset(policyToTrustPreset(policy));
+    permissionChecker?.sessionManager.clear();
+    savedApprovals.current = new WeakMap();
+    setApprovalOverride(policy);
+    const saved = saveSettings({ ...loadSettings(), approvalPolicy: policy });
+    const capped = permissionChecker?.trustManager.wasWorkspaceTrustCapped();
+    return [
+      translate("approvalPolicy.saved", { policy }),
+      capped && translate("approvalPolicy.capped"),
+      !saved && translate("approvalPolicy.unsaved"),
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
+  const trustMode = approvalPolicyToTrustMode(
+    requestedApproval === "full-auto" && permissionChecker?.trustManager.wasWorkspaceTrustCapped()
+      ? "auto-edit"
+      : requestedApproval
   );
-
   // ==========================================================================
   // Provider Status (ModelStatusBar integration)
   // ==========================================================================
@@ -1829,7 +1931,6 @@ function AppContent({
   // Snapshots (SnapshotCheckpointPanel integration)
   // ==========================================================================
 
-  const snapshots = useSnapshots(workingDirectory);
   const checkpointDiffRequestRef = useRef(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: changing workspace invalidates its pending diff and closes the old project view.
   useEffect(() => {
@@ -2039,7 +2140,9 @@ function AppContent({
   const lastMessageCountRef = useRef(0);
 
   const applyBacktrackMessages = useCallback(
-    (nextMessages: Message[], announcement?: string) => {
+    (nextMessages: Message[], history: readonly SessionMessage[], announcement?: string) => {
+      if (taskSubmissionRef.current || sessionTransitionRef.current) return;
+      agentLoopProp?.replaceSession(activeSessionId, history);
       suppressBacktrackPushRef.current = true;
       lastMessageCountRef.current = nextMessages.length;
       setMessages([...nextMessages]);
@@ -2047,7 +2150,7 @@ function AppContent({
         announce(announcement);
       }
     },
-    [announce, setMessages]
+    [announce, setMessages, activeSessionId, agentLoopProp]
   );
 
   // Backtrack hook for undo/redo conversation state
@@ -2055,18 +2158,20 @@ function AppContent({
     backtrackState,
     branches,
     push: pushBacktrack,
+    reset: resetBacktrack,
     undo: undoBacktrack,
     redo: redoBacktrack,
     createBranch: createBacktrackBranch,
     switchBranch: switchBacktrackBranch,
   } = useBacktrack({
-    initialState: { messages: [] as Message[] },
+    initialState: { messages: [] as Message[], history: [] as SessionMessage[] },
     maxHistory: 50,
     enableBranching: true,
     onStateChange: (state, action) => {
       if (action === "undo" || action === "redo") {
         applyBacktrackMessages(
           state.messages,
+          state.history,
           `${action === "undo" ? "Undid" : "Redid"} last message`
         );
       }
@@ -2094,10 +2199,10 @@ function AppContent({
 
       // Then apply the target branch's latest snapshot to the messages view.
       const latestSnapshot = targetBranch.history.at(-1);
-      const latestState = latestSnapshot?.state as { messages?: Message[] } | undefined;
+      const latestState = latestSnapshot?.state;
       const nextMessages = latestState?.messages;
-      if (Array.isArray(nextMessages)) {
-        applyBacktrackMessages(nextMessages);
+      if (Array.isArray(nextMessages) && latestState) {
+        applyBacktrackMessages(nextMessages, latestState.history);
       }
 
       notifyTaskComplete(`Switched to branch: ${targetBranch.name}`);
@@ -2113,9 +2218,15 @@ function AppContent({
     ]
   );
 
+  const backtrackSession = useRef(activeSessionId);
   // Sync messages with backtrack state
   // Use a ref to track last message count to avoid unnecessary pushBacktrack calls
   useEffect(() => {
+    if (backtrackSession.current !== activeSessionId) {
+      backtrackSession.current = activeSessionId;
+      lastMessageCountRef.current = 0;
+      resetBacktrack();
+    }
     if (suppressBacktrackPushRef.current) {
       suppressBacktrackPushRef.current = false;
       return;
@@ -2124,9 +2235,15 @@ function AppContent({
     // Only push backtrack when messages are actually added (not undo/redo/branch restores).
     if (messages.length > lastMessageCountRef.current) {
       lastMessageCountRef.current = messages.length;
-      pushBacktrack({ messages: [...messages] }, "Message added");
+      pushBacktrack(
+        {
+          messages: [...messages],
+          history: [...(agentLoopProp?.getMessages() ?? toSessionMessages(messages))],
+        },
+        "Message added"
+      );
     }
-  }, [messages, pushBacktrack]);
+  }, [messages, pushBacktrack, resetBacktrack, activeSessionId, agentLoopProp]);
 
   // Mode shortcuts hook (Alt+1/2/3)
   useModeShortcuts({
@@ -2344,40 +2461,11 @@ function AppContent({
         scope: "global",
       },
       {
-        key: "?",
-        shift: true,
-        handler: () => setShowHelpModal(true),
-        description: "Show help",
-        scope: "global",
-      },
-      {
         key: "a",
         ctrl: true,
         shift: true,
         handler: () => setShowApprovalQueue((prev) => !prev),
         description: "Toggle approval queue",
-        scope: "global",
-      },
-      {
-        key: "z",
-        ctrl: true,
-        handler: () => {
-          if (backtrackState.canUndo) {
-            undoBacktrack();
-          }
-        },
-        description: "Undo",
-        scope: "global",
-      },
-      {
-        key: "y",
-        ctrl: true,
-        handler: () => {
-          if (backtrackState.canRedo) {
-            redoBacktrack();
-          }
-        },
-        description: "Redo",
         scope: "global",
       },
       // Model selector toggle (Alt+Shift+M)
@@ -2452,11 +2540,7 @@ function AppContent({
 
     return hotkeys;
   }, [
-    backtrackState.canUndo,
     toggleSidebarVisibility,
-    backtrackState.canRedo,
-    undoBacktrack,
-    redoBacktrack,
     announce,
     vimEnabled,
     vim,
@@ -2504,6 +2588,12 @@ function AppContent({
   const commandRegistry = useMemo(() => {
     const registry = createCommandRegistry();
     registry.register(createUpgradeCommand(version, setReleaseStatus));
+    registry.register(
+      createPermissionsCommand(
+        () => requestedRef.current,
+        (policy) => applyApproval.current(policy)
+      )
+    );
     registry.register(createToolModeCommand(() => activeLoop.current));
     return registry;
   }, []);
@@ -2639,10 +2729,7 @@ function AppContent({
         // Show goodbye message
         addMessage({ role: "assistant", content: "Goodbye! See you next time." });
         // Give time for message to render, then exit
-        setTimeout(() => {
-          exit();
-          setTimeout(() => process.exit(0), 50);
-        }, 150);
+        void exitChat();
         return;
       }
 
@@ -2655,6 +2742,19 @@ function AppContent({
           if (!trusted) await Promise.all(lsp.getServers().map(({ id }) => lsp.stopServer(id)));
           await lsp.reloadConfig();
         }
+        return;
+      }
+      if (event === "onboarding:open") {
+        setShowOnboarding(true);
+        return;
+      }
+      if (event === "session:undo") {
+        if (backtrackState.canUndo) undoBacktrack();
+        else notifyError("No previous conversation state.");
+        return;
+      }
+      if (event === "session:pick") {
+        setShowSessionManager(true);
         return;
       }
       if (event === "settings:open") {
@@ -2682,7 +2782,17 @@ function AppContent({
         }
       }
     },
-    [exit, addMessage, setMessages, switchToSession, workingDirectory, refreshMcp]
+    [
+      backtrackState.canUndo,
+      undoBacktrack,
+      notifyError,
+      exitChat,
+      addMessage,
+      setMessages,
+      switchToSession,
+      workingDirectory,
+      refreshMcp,
+    ]
   );
 
   const contextProviderRef = useRef<DefaultContextProvider | null>(null);
@@ -2846,13 +2956,10 @@ function AppContent({
     async function process(result: CommandResult): Promise<void> {
       switch (result.kind) {
         case "success": {
-          if (result.message) {
-            addMessage({ role: "assistant", content: result.message });
-          }
           if (result.clearScreen) {
-            clearMessages();
-            setContextTokens(undefined);
-            void clearSession();
+            await switchToSession(createId());
+          } else if (result.message) {
+            addMessage({ role: "assistant", content: result.message });
           }
           break;
         }
@@ -2890,7 +2997,7 @@ function AppContent({
         }
       }
     },
-    [addMessage, clearMessages, clearSession]
+    [addMessage, switchToSession]
   );
 
   const handlePromptSubmit = useCallback(
@@ -3106,10 +3213,7 @@ function AppContent({
       }
 
       addMessage({ role: "assistant", content: "Goodbye! See you next time." });
-      setTimeout(() => {
-        exit();
-        setTimeout(() => process.exit(0), 50);
-      }, 150);
+      void exitChat();
       return;
     }
   });
@@ -3133,10 +3237,7 @@ function AppContent({
 
         if (isExitCommand) {
           addMessage({ role: "assistant", content: "Goodbye! See you next time." });
-          setTimeout(() => {
-            exit();
-            setTimeout(() => process.exit(0), 50);
-          }, 150);
+          void exitChat();
           return true;
         }
 
@@ -3161,12 +3262,16 @@ function AppContent({
 
       return true; // Was a slash command
     },
-    [commandExecutor, addMessage, handleCommandResult, exit]
+    [commandExecutor, addMessage, handleCommandResult, exitChat]
   );
 
   // Handle message submission (for CommandInput onMessage)
   const handleMessage = useCallback(
-    async function sendMessage(text: string, plugin?: PluginPromptScope) {
+    async function sendMessage(
+      text: string,
+      plugin?: PluginPromptScope,
+      images: PastedImage[] = []
+    ) {
       if (!text.trim()) return;
       // Keep the submitted prompt intact until the selected transcript is ready.
       await sessionTransitionRef.current;
@@ -3199,7 +3304,12 @@ function AppContent({
 
       if (taskSubmissionRef.current && agentLoopProp) {
         addToHistory(text);
-        agentLoopProp.steer(createUserMessage([SessionParts.text(text)]));
+        agentLoopProp.steer(
+          createUserMessage([
+            SessionParts.text(text),
+            ...images.map((i) => SessionParts.image(i.data, i.mimeType)),
+          ])
+        );
         announce("Instruction received. Updating the response; an active tool may finish first.");
         return;
       }
@@ -3235,7 +3345,7 @@ function AppContent({
                   handler: async (value: string) => {
                     const saved = await saveCredential(value);
                     if (saved.kind !== "success") return saved;
-                    await sendMessage(text, plugin);
+                    await sendMessage(text, plugin, images);
                     return { kind: "success" };
                   },
                   onCancel: () => ({
@@ -3323,13 +3433,29 @@ function AppContent({
 
         // Credentials and mode hooks can outlive the workspace that supplied this command.
         checkPluginScope();
-        // Add to input history
-        addToHistory(processedText);
+        // Keep input history and the visible message in the user’s words.
+        addToHistory(text);
+        const expanded =
+          !plugin && text.includes("@")
+            ? await expandAllMentions(processedText, {
+                cwd: workingDirectory,
+                getTerminalOutput: async () =>
+                  lastShellOutput.current.sessionId === activeSessionId
+                    ? lastShellOutput.current.output
+                    : "",
+                getProblems: async () => getWorkspaceLspHub()?.describeDiagnostics() ?? "",
+              })
+            : undefined;
+        checkPluginScope();
 
         // Preserve the order of the initial instruction and corrections typed during preparation.
         agentLoopProp?.addMessage(
           createUserMessage(
-            [SessionParts.text(processedText)],
+            [
+              SessionParts.text(expanded?.expandedText ?? processedText),
+              ...(expanded?.expansions.flatMap((e) => (e.image ? [e.image] : [])) ?? []),
+              ...images.map((i) => SessionParts.image(i.data, i.mimeType)),
+            ],
             plugin?.allowedTools
               ? { extra: { commandAllowedTools: plugin.allowedTools } }
               : undefined
@@ -3522,6 +3648,8 @@ function AppContent({
       notifyError,
       resolveFollowupResponse,
       resilientProvider,
+      workingDirectory,
+      activeSessionId,
     ]
   );
 
@@ -3550,6 +3678,7 @@ function AppContent({
         const output = sanitize([result.stdout, result.stderr].filter(Boolean).join("\n"), {
           stripAllAnsi: true,
         }).trimEnd();
+        lastShellOutput.current = { sessionId: activeSessionId, output };
         addMessage({
           role: "tool",
           localOnly: true,
@@ -3566,7 +3695,14 @@ function AppContent({
         shellRun.current = null;
       }
     },
-    [addMessage, workingDirectory, handleCommandResult, interactivePrompt, pendingOperation]
+    [
+      activeSessionId,
+      addMessage,
+      workingDirectory,
+      handleCommandResult,
+      interactivePrompt,
+      pendingOperation,
+    ]
   );
 
   // Handle slash command submission (for CommandInput onCommand)
@@ -3585,23 +3721,15 @@ function AppContent({
     [addToHistory, addMessage, handleSlashCommand, metricsManager]
   );
 
-  // Category order and labels for grouped slash command menu
+  const { t, locale } = useTUITranslation();
   const categoryOrder = useMemo(
-    () => ["system", "session", "navigation", "tools", "config", "auth", "debug"] as const,
+    () =>
+      ["system", "workflow", "session", "navigation", "tools", "config", "auth", "debug"] as const,
     []
   );
-
   const categoryLabels = useMemo(
-    () => ({
-      system: "System",
-      session: "Session",
-      navigation: "Navigation",
-      tools: "Tools",
-      config: "Config",
-      auth: "Authentication",
-      debug: "Debug",
-    }),
-    []
+    () => Object.fromEntries(categoryOrder.map((key) => [key, t(`commands.categories.${key}`)])),
+    [categoryOrder, t]
   );
 
   // Get available command options for CommandInput autocomplete (structured with categories)
@@ -3619,7 +3747,7 @@ function AppContent({
         seenNames.add(cmd.name);
         options.push({
           name: cmd.name,
-          description: cmd.description,
+          description: commandDescription(cmd, locale),
           category: cmd.category,
           aliases: cmd.aliases,
         });
@@ -3627,7 +3755,7 @@ function AppContent({
     }
 
     return options;
-  }, [commandRegistry, commandRegistryVersion]);
+  }, [commandRegistry, commandRegistryVersion, locale]);
 
   // Get subcommands for a command (for two-level autocomplete)
   const getSubcommands = useCallback(
@@ -3803,6 +3931,23 @@ function AppContent({
   );
 
   // Handle model selection
+  useEffect(() => {
+    if (!agentLoopProp) return;
+    const onFallback = (provider: string, model: string) => {
+      setCurrentProvider(provider);
+      setCurrentModel(model);
+      setContextTokens(undefined);
+      addMessage({
+        role: "assistant",
+        content: `Provider unavailable. Continuing with ${provider}/${model}.`,
+      });
+    };
+    agentLoopProp.on("modelFallback", onFallback);
+    return () => {
+      agentLoopProp.off("modelFallback", onFallback);
+    };
+  }, [agentLoopProp, addMessage]);
+
   const applyModelSelection = useCallback(
     (selectedProvider: string, selectedModel: string) => {
       agentLoopProp?.setModel(selectedProvider, selectedModel);
@@ -4123,7 +4268,7 @@ function AppContent({
       closeSettings={() => setSettingsCategory(null)}
       closeModeSelector={() => setShowModeSelector(false)}
       closeModelSelector={() => setShowModelSelector(false)}
-      openApprovalQueue={() => setShowApprovalQueue(true)}
+      openApprovalPolicy={() => void handleSlashCommand("/permissions")}
       showBranchSelector={showBranchSelector}
       onBranchOpenChange={setShowBranchSelector}
       onSelectSidebar={setSidebarContent}
@@ -4156,7 +4301,7 @@ function AppContent({
       handleCreateBacktrackBranch={handleCreateBacktrackBranch}
       turnStatus={turnStatus}
       handleShell={!_sandbox || _sandbox === "full-access" ? handleShell : undefined}
-      handleMessage={handleMessage}
+      handleMessage={(text, images) => handleMessage(text, undefined, images)}
       handleModeSelect={handleModeSelect}
       handleModelSelect={handleModelSelect}
       handleOnboardingComplete={handleOnboardingComplete}
@@ -4263,7 +4408,7 @@ interface AppContentViewProps {
   readonly closeSettings: () => void;
   readonly closeModeSelector: () => void;
   readonly closeModelSelector: () => void;
-  readonly openApprovalQueue: () => void;
+  readonly openApprovalPolicy: () => void;
   readonly showBranchSelector: boolean;
   readonly onBranchOpenChange: (open: boolean) => void;
   readonly onSelectSidebar: (panel: SidebarContent) => void;
@@ -4301,7 +4446,7 @@ interface AppContentViewProps {
   readonly handleCreateBacktrackBranch: () => void;
   readonly turnStatus?: string;
   readonly handleShell?: (command: string) => void;
-  readonly handleMessage: (text: string) => void;
+  readonly handleMessage: (text: string, images?: PastedImage[]) => void;
   readonly handleModeSelect: (mode: CodingMode) => void;
   readonly handleModelSelect: (selectedProvider: string, selectedModel: string) => void;
   readonly handleOnboardingComplete: (result: {
@@ -5108,7 +5253,7 @@ function AppContentView({
   closeSettings,
   closeModeSelector,
   closeModelSelector,
-  openApprovalQueue,
+  openApprovalPolicy,
   showBranchSelector,
   onBranchOpenChange,
   onSelectSidebar,
@@ -5277,7 +5422,7 @@ function AppContentView({
       modelName={currentModel}
       onModeClick={canOpenPicker ? openModeSelector : undefined}
       onModelClick={canOpenPicker ? openModelSelector : undefined}
-      onApprovalClick={!hasBlockingOverlay ? openApprovalQueue : undefined}
+      onApprovalClick={!hasBlockingOverlay ? openApprovalPolicy : undefined}
       effortLabel={effortLabel}
       onEffortClick={
         !hasBlockingOverlay && effortLabel
@@ -5571,6 +5716,7 @@ function AppContentView({
           onClick={() => dispatchApplication({ type: "SET_FOCUSED_AREA", focusedArea: "input" })}
         >
           <EnhancedCommandInput
+            key={activeSessionId}
             suggestion={
               !isLoading && !followupPrompt && !interactivePrompt
                 ? getNextStepSuggestion(messages)

@@ -12,10 +12,13 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fetchWithPool, type Mention, parseMentions } from "@vellum/shared";
 import { simpleGit } from "simple-git";
+import { decodeText, extractDocument } from "../builtin/read-file.js";
 import { validateUrlWithDNS } from "../builtin/security/url-validator.js";
 import { validatePath } from "../builtin/utils/path-security.js";
 import { readBoundedBody } from "../builtin/web/http.js";
 import { DEFAULT_PROTECTED_PATTERNS } from "../permission/protected-files.js";
+import { SessionParts } from "../session/message.js";
+import { detectMimeTypeFromExtension, readImageFile } from "../vision/utils.js";
 import {
   DEFAULT_EXPANSION_OPTIONS,
   type MentionExpansion,
@@ -117,8 +120,16 @@ const handleFileMention: MentionHandler = async (mention, context, options) => {
       return failedExpansion(mention, `Not a file: ${mention.value}`);
     }
 
-    // Check file size
-    if (stats.size > options.maxFileSize) {
+    const format = path.extname(filePath).toLowerCase();
+    if (detectMimeTypeFromExtension(filePath)) {
+      const picture = await readImageFile(filePath, 5 * 1024 * 1024);
+      return {
+        ...successExpansion(mention, `[Image attached: ${mention.value}]`),
+        image: SessionParts.image(picture.data, picture.metadata.mimeType),
+      };
+    }
+    const document = [".pdf", ".docx", ".xlsx"].includes(format);
+    if (!document && stats.size > options.maxFileSize) {
       return failedExpansion(
         mention,
         `File too large (${formatFileSize(stats.size)}). Maximum: ${formatFileSize(options.maxFileSize)}`
@@ -126,7 +137,9 @@ const handleFileMention: MentionHandler = async (mention, context, options) => {
     }
 
     // Read file content
-    const content = await fs.readFile(filePath, "utf-8");
+    const content = document
+      ? await extractDocument(filePath, format, new AbortController().signal)
+      : decodeText(await fs.readFile(filePath));
 
     // Truncate if needed
     const {
@@ -822,9 +835,14 @@ export async function expandAllMentions(
   }
 
   // Expand all mentions in parallel
-  const expansions = await Promise.all(
-    mentions.map((mention) => expandMention(mention, context, options))
-  );
+  const expansions: MentionExpansion[] = [];
+  for (let i = 0; i < mentions.length; i += 3) {
+    expansions.push(
+      ...(await Promise.all(
+        mentions.slice(i, i + 3).map((mention) => expandMention(mention, context, options))
+      ))
+    );
+  }
 
   // Build the expanded text by replacing mentions with their content
   // We need to process from end to start to preserve positions

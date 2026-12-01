@@ -26,6 +26,7 @@
     "clean": "rimraf dist"
   },
   "dependencies": {
+    "@vellum/sandbox": "workspace:*",
     "chokidar": "^6.0.0",
     "lru-cache": "^11.5.3",
     "nanoid": "^6.0.2",

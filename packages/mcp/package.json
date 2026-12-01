@@ -20,6 +20,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@vellum/core": "workspace:*",
+    "@vellum/sandbox": "workspace:*",
     "@vellum/shared": "workspace:*",
     "chokidar": "^6.0.0",
     "nanoid": "^6.0.2",

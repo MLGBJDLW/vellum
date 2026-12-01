@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   type AgentFactoryResult,
   type AgentLoopConfig,
@@ -50,9 +51,17 @@ export class WorkspaceRuntime {
   ): Promise<PreparedWorkspace & { effectiveRole: string }> {
     if (this.disposed) throw new Error("Workspace runtime has been disposed");
     const previous = this.current;
+    let projectRoot = cwd;
+    for (let candidate = resolve(cwd); ; candidate = dirname(candidate)) {
+      if (existsSync(join(candidate, ".git")) || existsSync(join(candidate, ".vellum"))) {
+        projectRoot = candidate;
+        break;
+      }
+      if (dirname(candidate) === candidate) break;
+    }
     const factory = await createAgentFactory({
       cwd,
-      projectRoot: cwd,
+      projectRoot,
       mode: this.options.getMode(),
       role: this.options.getRole(),
     });
@@ -120,6 +129,7 @@ export class WorkspaceRuntime {
         dispose: disposeResources,
       };
       return {
+        projectRoot,
         effectiveRole: factory.effectiveRole,
         promptBuilder: factory.promptBuilder,
         tools: container.getProviderToolDefinitions(),

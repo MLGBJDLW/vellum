@@ -376,8 +376,8 @@ export const initSlashCommand: SlashCommand = {
         const result = await executeInit({
           force: force ?? false,
           minimal: minimal ?? false,
-          // In TUI context, assume interactive is available
-          nonInteractive: false,
+          // Ink already owns stdin. Use the project defaults in chat.
+          nonInteractive: true,
         });
 
         if (result.success) {

@@ -223,7 +223,7 @@ export const rollbackCommand: SlashCommand = {
   description: "Rollback to a previous checkpoint",
   kind: "builtin",
   category: "session",
-  aliases: ["rb", "restore"],
+  aliases: ["rb"],
   positionalArgs: [
     {
       name: "checkpointId",
@@ -272,7 +272,7 @@ export const rollbackCommand: SlashCommand = {
     // Calculate messages that will be lost
     const messagesToLose = persistenceRef.getMessagesToLose(checkpoint.id);
 
-    if (messagesToLose === 0) {
+    if (messagesToLose === 0 && !checkpoint.snapshotHash) {
       return success("Already at this checkpoint. No changes needed.");
     }
 

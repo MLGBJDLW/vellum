@@ -103,7 +103,7 @@ function formatStep(step: TutorialStep, stepIndex: number, totalSteps: number): 
 
   if (step.action === "complete") {
     lines.push("");
-    lines.push(chalk.dim("Press Enter to continue..."));
+    lines.push(chalk.dim("Use /tutorial continue to advance."));
   }
 
   return lines.join("\n");
@@ -391,10 +391,7 @@ async function handleStop(): Promise<CommandResult> {
   const currentLesson = system.getCurrentLesson();
   const lessonTitle = currentLesson?.title ?? "Unknown";
 
-  // Reset the current lesson to stop it
-  if (currentLesson) {
-    await system.resetLesson(currentLesson.id);
-  }
+  system.stop();
 
   return success(
     chalk.yellow(`[Stop] Stopped lesson: ${lessonTitle}\n\n`) +

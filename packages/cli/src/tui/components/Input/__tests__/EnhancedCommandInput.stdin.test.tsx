@@ -47,6 +47,18 @@ async function write(stdin: { write: (data: string) => void }, data: string) {
 }
 
 describe("EnhancedCommandInput terminal submission", () => {
+  it("submits a bracketed image paste without adding base64 to the visible draft", async () => {
+    const screen = renderInput(vi.fn());
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIA6WPR3wAAAABJRU5ErkJggg==";
+    await write(screen.stdin, `\x1b[200~data:image/png;base64,${png}\x1b[201~`);
+    expect(screen.lastFrame()).not.toContain(png);
+    await write(screen.stdin, "Describe the picture\r");
+    expect(screen.onMessage).toHaveBeenCalledExactlyOnceWith("Describe the picture", [
+      { data: png, mimeType: "image/png" },
+    ]);
+  });
+
   it("keeps typed tildes in chat when the host shell is unavailable", async () => {
     const screen = renderInput(vi.fn());
     await write(screen.stdin, "~");

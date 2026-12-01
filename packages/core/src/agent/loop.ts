@@ -40,6 +40,7 @@ import {
   SessionParts,
   toModelMessages,
 } from "../session/index.js";
+import type { SessionImagePart } from "../session/message.js";
 import { RetryAbortedError } from "../session/retry.js";
 import type { SkillManager, SkillManagerOptions } from "../skill/manager.js";
 import type { SkillConfig, SkillLoaded } from "../skill/types.js";
@@ -61,6 +62,7 @@ import {
 import { getToolsForMode, isToolAllowedForMode } from "../tool/mode-filter.js";
 import { getToolInputSchema } from "../tool/schema.js";
 import type { ToolContext } from "../types/tool.js";
+import { splitToolImages } from "../vision/tool-images.js";
 import { CancellationToken } from "./cancellation.js";
 import { codeModeSurface, runCodeCell, type ToolMode } from "./code-mode.js";
 import {
@@ -115,6 +117,7 @@ export interface AgentSessionBudget {
 export interface AgentLoopConfig {
   /** Prepare replacement project services without changing the live workspace. */
   prepareWorkspace?: (cwd: string) => Promise<{
+    projectRoot?: string;
     promptBuilder: PromptBuilder;
     tools: ToolDefinition[];
     toolExecutor: ToolExecutor;
@@ -315,6 +318,7 @@ export interface AgentLoopConfig {
  * Events emitted by the AgentLoop.
  */
 export interface AgentLoopEvents {
+  modelFallback: [provider: string, model: string];
   workspaceChanged: [cwd: string];
   /** Emitted when state changes */
   stateChange: [from: AgentState, to: AgentState, context: StateContext];
@@ -418,6 +422,7 @@ export interface AgentLoopEvents {
  * @internal
  */
 interface SingleToolCallResult {
+  images?: SessionImagePart[];
   id: string;
   name: string;
   result: string;
@@ -869,10 +874,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     if (update.sessionId !== undefined && update.sessionId !== this.config.sessionId) {
       this.replaceSession(update.sessionId, []);
     }
-    if (model !== this.config.model || providerType !== this.config.providerType) {
-      this.contextIntegration?.updateModel?.(model, providerType);
-      this.costManager.getIntegration()?.setModel(providerType, model);
-    }
+    this.applyModel(providerType, model);
     Object.assign(this.config, update, { providerType, model });
     if (update.sessionId) this.context.sessionId = update.sessionId;
   }
@@ -892,7 +894,11 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       throw new Error("Finish or stop the current task before switching sessions");
     }
     this.clearDelegations();
-    if (this.config.sessionId !== sessionId) void cleanupBrowser(this.config.sessionId);
+    if (this.config.sessionId !== sessionId) {
+      void cleanupBrowser(this.config.sessionId);
+      if (this.config.permissionChecker instanceof DefaultPermissionChecker)
+        this.config.permissionChecker.sessionManager.clear();
+    }
     this.config.sessionId = sessionId;
     this.messages = [...messages];
     this.pendingSteering = [];
@@ -959,8 +965,10 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       committed = true;
       const oldAgents = this.agentsIntegration;
       this.agentsIntegration = agents;
+      if (this.config.permissionChecker instanceof DefaultPermissionChecker)
+        this.config.permissionChecker.sessionManager.clear();
       this.config.cwd = cwd;
-      this.config.projectRoot = cwd;
+      this.config.projectRoot = replacement.projectRoot ?? cwd;
       this.config.promptBuilder = replacement.promptBuilder;
       this.config.tools = replacement.tools;
       this.config.orchestrator = replacement.orchestrator;
@@ -992,6 +1000,13 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       }
       this.workspaceSwitchPending = false;
     }
+  }
+
+  private applyModel(providerType: string, model: string): void {
+    if (this.config.model === model && this.config.providerType === providerType) return;
+    this.contextIntegration?.updateModel?.(model, providerType);
+    this.costManager.getIntegration()?.setModel(providerType, model);
+    Object.assign(this.config, { providerType, model });
   }
 
   setModel(providerType: string, model: string): void {
@@ -1833,6 +1848,35 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       return true;
     }
 
+    // A fallback transfers the conversation only to the operator's explicit route.
+    // Do not replay a turn that has already produced visible output or tool calls.
+    if (
+      this.streamRequestActive &&
+      err instanceof VellumError &&
+      err.retryabilityOverride === true &&
+      err.context?.providerCode &&
+      (err.code === ErrorCode.SERVICE_UNAVAILABLE ||
+        err.code === ErrorCode.TIMEOUT ||
+        err.code === ErrorCode.RATE_LIMITED)
+    ) {
+      const fallback = this.retryManager.getFallbackModel();
+      const partial = this.streamHandler.getState();
+      if (
+        fallback &&
+        !partial.hasText &&
+        !partial.hasThinking &&
+        !partial.hasToolCalls &&
+        (fallback.providerType !== this.config.providerType || fallback.model !== this.config.model)
+      ) {
+        this.applyModel(fallback.providerType, fallback.model);
+        this.retryManager.resetRetryCounter();
+        this.emit("modelFallback", fallback.providerType, fallback.model);
+        this.transitionTo("recovering");
+        this.nextIterationRequested = true;
+        return true;
+      }
+    }
+
     // Delegate retry decision to RetryManager (Step 6 refactor)
     const result = this.retryManager.handleError(err);
 
@@ -2422,10 +2466,11 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
 
     // Create tool context
     const toolContext = this.createToolContext(call.id);
+    const requestedTool = this.toolExecutor.getTool(call.name);
 
     try {
       // Tool not found
-      if (!this.toolExecutor.getTool(call.name)) {
+      if (!requestedTool) {
         const error = `Tool not found: ${call.name}`;
         this.emit("error", new ToolNotFoundError(call.name));
         this.emit("toolEnd", call.id, call.name, {
@@ -2499,6 +2544,52 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         };
       }
 
+      if (requestedTool !== this.toolExecutor.getTool(call.name)) {
+        throw new PermissionDeniedError(call.name, "Tool changed while awaiting approval");
+      }
+      // Nested checks for the same command or write inherit this call's decision only.
+      const nestedCheck = toolContext.checkPermission;
+      const approvedPath =
+        typeof call.input.path === "string"
+          ? resolve(toolContext.workingDir, call.input.path)
+          : undefined;
+      const writeTools = [
+        "write_file",
+        "multi_edit",
+        "insert_at_line",
+        "search_and_replace",
+        "apply_diff",
+        "smart_edit",
+        "create_directory",
+        "delete_file",
+      ];
+      const executionContext: ToolContext = {
+        ...toolContext,
+        checkPermission: async (action, resource) => {
+          if (
+            resource &&
+            action === "shell" &&
+            (call.name === "shell" || call.name === "bash") &&
+            resource === call.input.command
+          )
+            return true;
+          if (
+            resource &&
+            action === "write" &&
+            writeTools.includes(call.name) &&
+            resource === approvedPath
+          )
+            return true;
+          if (
+            resource &&
+            call.name === "web_fetch" &&
+            action.startsWith("network:") &&
+            resource === call.input.url
+          )
+            return true;
+          return nestedCheck(action, resource);
+        },
+      };
       // Permission allowed - now we can emit toolStart and execute
       this.emit("toolStart", call.id, call.name, call.input);
       // Read-only continuations reuse the evidence snapshot for this user turn.
@@ -2507,15 +2598,22 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       const executionResult = await this.toolExecutor.execute(
         call.name,
         call.input,
-        toolContext,
-        permission === "ask" ? { permissionOverride: "allow" } : undefined
+        this.config.permissionChecker instanceof DefaultPermissionChecker
+          ? executionContext
+          : toolContext,
+        permission === "ask" || this.config.permissionChecker instanceof DefaultPermissionChecker
+          ? { permissionOverride: "allow" }
+          : undefined
       );
       this.emit("toolEnd", call.id, call.name, executionResult);
 
       // Process tool result through unified signal dispatcher (GAP 1, 2, 5 fix)
       let resultContent: string;
+      let images: SessionImagePart[] | undefined;
       if (executionResult.result.success) {
-        const output = executionResult.result.output;
+        const rich = splitToolImages(call.name, executionResult.result.output);
+        images = rich.images;
+        const output = rich.output;
         // Use unified signal dispatcher to handle all signal types
         resultContent = await this.processToolResultSignals(output, call.id, call.name);
       } else {
@@ -2526,6 +2624,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         id: call.id,
         name: call.name,
         result: resultContent,
+        images,
         isError: !executionResult.result.success,
         textOutput:
           executionResult.result.success && typeof executionResult.result.output === "string",
@@ -2608,8 +2707,23 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         return this.executeSingleToolCall(call, toolCalls.length === 1);
       const startedAt = Date.now();
       this.emit("toolStart", call.id, call.name, call.input);
-      const result = await runCodeCell(call.input.code, surface.nested, (name, input, index) =>
-        this.executeSingleToolCall({ id: `${call.id}.${index + 1}`, name, input }, false)
+      const images: SessionImagePart[] = [];
+      const result = await runCodeCell(
+        call.input.code,
+        surface.nested,
+        async (name, input, index) => {
+          const id = `${call.id}.${index + 1}`;
+          this.terminationManager.recordToolCall(id, name, input);
+          if (
+            this.cancellation.isCancelled ||
+            this.terminationManager.checkLoopDetection().detected
+          )
+            throw new Error("Stopped repeated or cancelled nested tool execution.");
+          const nested = await this.executeSingleToolCall({ id, name, input }, false);
+          images.push(...(nested.images ?? []));
+          this.terminationManager.recordToolResult(id, nested.result);
+          return nested;
+        }
       );
       const completedAt = Date.now();
       this.emit("toolEnd", call.id, call.name, {
@@ -2620,10 +2734,11 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
           ? { success: false, error: result.result }
           : { success: true, output: result.result },
       });
-      return { id: call.id, name: call.name, ...result };
+      return { id: call.id, name: call.name, ...result, images };
     };
     // Collect tool results for adding to message history (T058)
     const toolResults: Array<{
+      images?: SessionImagePart[];
       id: string;
       name: string;
       result: string;
@@ -2642,7 +2757,16 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       const definition = this.toolExecutor.getTool(call.name)?.definition;
       if (call.name === "delegate_agent" && this.config.parallelToolExecution === true)
         return "delegation";
-      return definition?.kind === "read" && definition.category !== "network" ? "read" : undefined;
+      if (definition?.kind !== "read") return undefined;
+      if (definition.category === "network") {
+        if (call.name === "web_search" || call.name === "search_tool") return "read";
+        if (
+          !["web_fetch", "fetch_tool"].includes(call.name) ||
+          !["GET", "HEAD"].includes(String(call.input.method ?? "GET").toUpperCase())
+        )
+          return undefined;
+      }
+      return "read";
     };
 
     // A write, shell command, or session action is a barrier between groups of reads.
@@ -2705,6 +2829,12 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       );
       this.messages.push(resultMessage);
     }
+    const media = toolResults.flatMap(({ id, name, images }) =>
+      images?.length
+        ? [SessionParts.text(`Images returned by tool ${name} (call ${id}):`), ...images]
+        : []
+    );
+    if (media.length) this.messages.push(createUserMessage(media));
 
     if (this.cancellation.isCancelled) {
       this.transitionTo("terminated");
@@ -2934,6 +3064,9 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     }
 
     try {
+      // The worker revalidates its tool allowlist at execution time. Keep the parent's
+      // interactive answer for that exact call across those two worker checks.
+      const approvedWorkerCalls = new WeakMap<ToolContext, { name: string; input: unknown }>();
       const delegated = await this.config.orchestrator.executeTask(task, 2, {
         executionId: signal.delegationId,
         parentSessionId: this.config.sessionId,
@@ -2985,7 +3118,18 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         },
         permissionChecker: {
           checkPermission: async (name, input, context) => {
+            const receipt = approvedWorkerCalls.get(context);
+            if (receipt?.name === name && receipt.input === input) {
+              approvedWorkerCalls.delete(context);
+              return "allow";
+            }
             const decision = await this.toolExecutor.checkPermission(name, input, context);
+            if (
+              decision === "allow" &&
+              this.config.permissionChecker instanceof DefaultPermissionChecker
+            ) {
+              approvedWorkerCalls.set(context, { name, input });
+            }
             if (decision !== "ask") return decision;
             if (children.size === 0) publish({ status: "waiting", toolName: name });
             const approved = await this.requestToolApproval(
@@ -3312,7 +3456,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     }
 
     // 4. Default: stringify and return
-    return typeof output === "string" ? output : JSON.stringify(output);
+    return typeof output === "string" ? output : (JSON.stringify(output) ?? "null");
   }
 
   /**

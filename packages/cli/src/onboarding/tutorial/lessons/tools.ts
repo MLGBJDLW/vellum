@@ -3,7 +3,7 @@
  *
  * Lesson covering tool usage and capabilities.
  *
- * @module cli/onboarding/tutorial/lessons/tools
+ * @module cli/onboarding/tutorial/lessons/help tools
  */
 
 import type { Lesson } from "../types.js";
@@ -45,18 +45,18 @@ Tools work automatically when you ask the AI to do something.
       id: "tools-list",
       title: "Listing Available Tools",
       content: `
-**The /tools Command**
+**Tool-related commands**
 
-To see all available tools:
+To explore commands for working with tools:
 
-Try typing: /tools
+Try typing: /help tools
 
-This shows every tool Vellum can use and its description.
+The help page lists commands in the tools category and explains what each one does.
       `.trim(),
       action: "command",
-      command: "/tools",
-      expectedOutcome: "A list of available tools with descriptions",
-      hint: "Type /tools and press Enter",
+      command: "/help tools",
+      expectedOutcome: "A list of tool-related commands with descriptions",
+      hint: "Type /help tools and press Enter",
       estimatedDuration: 30,
     },
     {
@@ -93,7 +93,7 @@ Some tools require approval before running:
 
 You control what Vellum can do!
 
-💡 Use /permission to manage approvals.
+💡 Use /permissions to choose when Vellum asks.
       `.trim(),
       action: "read",
       hint: "You can always deny a tool action",
@@ -154,7 +154,7 @@ You now understand Vellum's tool system:
 **Pro Tips:**
 • Let Vellum choose tools automatically
 • Review tool actions before approving
-• Use /tools to explore capabilities
+• Use /help tools to explore commands
 
 Next: Try the "Modes" tutorial! 🎯
       `.trim(),

@@ -157,7 +157,7 @@ export interface RunResult {
 /** Pass@K metrics */
 export interface PassAtK {
   "pass@1": number;
-  "pass@3": number;
+  "pass@3"?: number;
   "pass@5"?: number;
 }
 

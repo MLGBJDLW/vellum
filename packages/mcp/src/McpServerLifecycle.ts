@@ -1,11 +1,9 @@
+import { ManagedStdioTransport } from "./transports/StdioAdapter.js";
 // ============================================
 // McpServerLifecycle - Connection Lifecycle Management
 // ============================================
 
-import {
-  getDefaultEnvironment,
-  StdioClientTransport,
-} from "@modelcontextprotocol/sdk/client/stdio.js";
+import { getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { type FSWatcher, watch } from "chokidar";
 import { DEFAULT_MCP_TIMEOUT_SECONDS, MCP_CLIENT_NAME } from "./constants.js";
@@ -377,7 +375,7 @@ export class McpServerLifecycle {
       case "stdio": {
         const stdioConfig = config as McpStdioConfig;
 
-        const transport = new StdioClientTransport({
+        const transport = new ManagedStdioTransport({
           command: stdioConfig.command,
           args: stdioConfig.args ?? [],
           cwd: stdioConfig.cwd,

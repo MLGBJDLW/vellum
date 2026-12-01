@@ -169,7 +169,27 @@
     "noApiKeyNeeded": "(local, no key needed)",
     "selectMode": "Your Personal Assistant:",
     "modeNav": "Use ↑/↓ to navigate, Enter to select",
-    "modeSwitchHint": "Tip: /orch or Alt+0 returns to your personal assistant"
+    "modeSwitchHint": "Tip: /orch or Alt+0 returns to your personal assistant",
+    "welcomeText": "Welcome to Vellum. Choose a provider, then start a chat. You can ask for research, writing, data analysis, or help with code.",
+    "configured": "Configured",
+    "deferred": "Configure later with /auth",
+    "completeTitle": "Setup Complete!",
+    "summary": "Provider: {{provider}} · Mode: {{mode}} · Credentials: {{credential}}",
+    "nextStep": "Describe a task to start. Use /model to change models or /permissions to choose an approval policy.",
+    "progress": "Step {{index}} of {{total}}:",
+    "keyFor": "Enter your API key for {{provider}}.",
+    "keyHint": "Press Enter to use a saved key, Backspace to go back, or type 'skip' to configure later",
+    "continue": "Enter: Continue",
+    "start": "Press Enter to start using Vellum!",
+    "cancel": "Esc: Cancel",
+    "back": "Backspace: Back",
+    "steps": {
+      "welcome": "Welcome",
+      "provider-select": "Provider",
+      "credential-setup": "Credentials",
+      "mode-select": "Mode",
+      "complete": "Complete"
+    }
   },
   "providers": {
     "anthropic": {
@@ -441,5 +461,55 @@
     "auto": "Allow workspace edits, ask about commands",
     "request": "Use the default rules and ask for other operations",
     "full": "Automatically approve most operations in trusted workspaces"
+  },
+  "settingsPanel": {
+    "categories": {
+      "general": "General",
+      "model": "Model",
+      "mode": "Coding Mode",
+      "theme": "Theme",
+      "diff": "Diff View",
+      "thinking": "Thinking"
+    },
+    "working_directory": "Working Directory",
+    "debug_mode": "Debug Mode",
+    "log_level": "Log Level",
+    "alternate_buffer": "Alternate Buffer",
+    "language": "Language",
+    "provider": "Provider",
+    "model": "Model",
+    "max_tokens": "Max Tokens",
+    "temperature": "Temperature",
+    "coding_mode": "Coding Mode",
+    "theme": "Theme",
+    "vim_mode": "Vim Mode",
+    "diff_view_mode": "Diff View Mode",
+    "reasoning_effort": "Reasoning effort",
+    "heading": "Settings · saved defaults",
+    "close": "Esc to close",
+    "scope": "Edits save defaults for the next session.",
+    "live": "Theme, mode and thinking changes also apply now.",
+    "confirm": "Enter: confirm",
+    "cancel": "Esc: cancel",
+    "navigation": "←/→: category | ↑/↓: navigate",
+    "edit": "Enter: edit",
+    "toggle": "Space: toggle"
+  },
+  "sessionPicker": {
+    "heading": "Select Session",
+    "empty": "No sessions available",
+    "closeHint": "Press Esc or q to close",
+    "navigate": "navigate",
+    "select": "select",
+    "close": "close"
+  },
+  "systemPanel": {
+    "title": "Status",
+    "rate": "Rate",
+    "snap": "Snap",
+    "update": "Upd",
+    "waiting": "awaiting usage",
+    "estimated": "estimated after compaction",
+    "input": "last request · input"
   }
 }

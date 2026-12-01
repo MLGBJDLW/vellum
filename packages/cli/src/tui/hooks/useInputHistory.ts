@@ -14,6 +14,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { maskHistorySecrets } from "@vellum/core";
 import { useCallback, useRef, useState } from "react";
 
 // =============================================================================
@@ -264,7 +265,7 @@ export function useInputHistory(options: UseInputHistoryOptions = {}): UseInputH
   // Initialize history from storage if persistKey provided
   const [history, setHistory] = useState<string[]>(() => {
     if (persistKey) {
-      return loadFromStorage(persistKey);
+      return loadFromStorage(persistKey).map(maskHistorySecrets);
     }
     return [];
   });
@@ -289,7 +290,7 @@ export function useInputHistory(options: UseInputHistoryOptions = {}): UseInputH
    */
   const addToHistory = useCallback(
     (entry: string) => {
-      const trimmed = entry.trim();
+      const trimmed = maskHistorySecrets(entry.trim());
       if (!trimmed) {
         return;
       }

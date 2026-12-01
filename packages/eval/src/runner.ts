@@ -252,7 +252,7 @@ export class EvalRunner extends EventEmitter {
     const durationMs = Date.now() - startTime;
 
     // V3: Calculate cost
-    const estimatedCost = calculateCost(tokenUsage, options.model);
+    const estimatedCost = calculateCost(tokenUsage, options.model, options.providerType);
 
     return {
       runIndex,

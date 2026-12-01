@@ -4,6 +4,7 @@
 
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { killProcessTree } from "@vellum/sandbox";
 import { expandEnvironmentVariables } from "../env-expansion.js";
 import { McpTransportError } from "../errors.js";
 import type { McpStdioConfig } from "../types.js";
@@ -76,7 +77,7 @@ export async function createStdioTransport(
     };
 
     // Create the stdio transport
-    const transport = new StdioClientTransport({
+    const transport = new ManagedStdioTransport({
       command: config.command,
       args: config.args,
       cwd: config.cwd,
@@ -164,4 +165,15 @@ export function validateStdioConfig(config: McpStdioConfig): string[] {
   }
 
   return errors;
+}
+
+/** The SDK terminates only the wrapper process when a Windows stdio server runs through cmd. */
+export class ManagedStdioTransport extends StdioClientTransport {
+  override async close(): Promise<void> {
+    try {
+      if (process.platform === "win32" && this.pid) await killProcessTree(this.pid);
+    } finally {
+      await super.close();
+    }
+  }
 }

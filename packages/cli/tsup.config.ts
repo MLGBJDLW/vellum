@@ -28,6 +28,10 @@ export default defineConfig({
   },
   async onSuccess() {
     // Copy prompts from @vellum/core to dist/markdown for runtime discovery
+    cpSync(
+      resolve(__dirname, "../core/src/builtin/document-worker.mjs"),
+      resolve(__dirname, "dist/document-worker.mjs")
+    );
     const promptsSrc = resolve(__dirname, "../core/src/prompts/markdown");
     const promptsDest = resolve(__dirname, "dist/markdown");
     cpSync(promptsSrc, promptsDest, { recursive: true });

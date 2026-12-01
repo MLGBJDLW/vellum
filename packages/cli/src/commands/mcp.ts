@@ -271,9 +271,14 @@ async function handleAdd(_ctx: CommandContext): Promise<CommandResult> {
           }
 
           // Parse command into parts
-          const parts = command.trim().split(/\s+/);
-          const cmd = parts[0] ?? "";
-          const args = parts.slice(1);
+          const tokens = command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+|["']/gu) ?? [];
+          if (tokens.some((token) => token === '"' || token === "'")) {
+            return error("INVALID_ARGUMENT", "Close the quoted executable or argument.");
+          }
+          const [cmd, ...args] = tokens.map((token) =>
+            token.replace(/"([^"]*)"|'([^']*)'/gu, (_match, double, single) => double ?? single)
+          );
+          if (!cmd) return error("INVALID_ARGUMENT", "Command cannot be empty.");
 
           const serverConfig: McpStdioConfig = {
             command: cmd,

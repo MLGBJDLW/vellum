@@ -11,7 +11,7 @@
   },
   "scripts": {
     "build": "rimraf dist && tsup src/index.ts --format esm && tsc -p tsconfig.build.json",
-    "postbuild": "node -e \"const fs=require('fs');const p=require('path');fs.cpSync(p.join('src','prompts','markdown'),p.join('dist','markdown'),{recursive:true});fs.cpSync(p.join('src','skill','builtin'),p.join('dist','builtin'),{recursive:true,filter:f=>!f.endsWith('.ts')})\"",
+    "postbuild": "node -e \"const fs=require('fs');const p=require('path');fs.cpSync(p.join('src','prompts','markdown'),p.join('dist','markdown'),{recursive:true});fs.cpSync(p.join('src','skill','builtin'),p.join('dist','builtin'),{recursive:true,filter:f=>!f.endsWith('.ts')});fs.copyFileSync('src/builtin/document-worker.mjs','dist/document-worker.mjs')\"",
     "dev": "tsup src/index.ts --format esm --watch src --onSuccess \"tsc -p tsconfig.build.json\"",
     "typecheck": "tsc --noEmit",
     "clean": "rimraf dist"
@@ -32,6 +32,7 @@
     "chokidar": "^6.0.0",
     "date-fns": "^4.4.0",
     "diff": "^9.0.0",
+    "fflate": "0.8.3",
     "gray-matter": "^4.0.3",
     "ignore": "^7.0.14",
     "js-yaml": "^5.5.0",
@@ -39,7 +40,9 @@
     "nanoid": "^6.0.2",
     "picomatch": "^4.0.7",
     "proper-lockfile": "^4.1.2",
+    "saxes": "6.0.0",
     "simple-git": "^4.0.2",
+    "unpdf": "2.2.3",
     "zod": "^4.6.7"
   },
   "optionalDependencies": {

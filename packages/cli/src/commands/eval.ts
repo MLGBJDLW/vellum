@@ -8,7 +8,7 @@
 
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { APPROVAL_POLICIES, type ApprovalPolicy } from "@vellum/core";
@@ -124,7 +124,19 @@ function headlessExecutor(approval?: ApprovalPolicy): AgentExecutor {
         model,
       ];
       if (approval) args.push("--approval", approval);
+      const profile = resolve(env.workingDir, ".eval-home");
+      await mkdir(profile, { recursive: true });
       const child = spawn(process.execPath, args, {
+        env: {
+          ...process.env,
+          HOME: profile,
+          USERPROFILE: profile,
+          APPDATA: profile,
+          LOCALAPPDATA: profile,
+          XDG_DATA_HOME: profile,
+          XDG_CONFIG_HOME: profile,
+          VELLUM_TEST_DISABLE_MCP: "1",
+        },
         cwd: env.workingDir,
         stdio: ["pipe", "pipe", "inherit"],
         windowsHide: true,
@@ -249,7 +261,8 @@ async function runEval(taskId: string | undefined, options: EvalOptions): Promis
       // Print single task result
       console.log(`\nTask: ${chalk.bold(result.taskId)}`);
       console.log(`  Pass@1: ${chalk.cyan((result.passAtK["pass@1"] * 100).toFixed(1))}%`);
-      console.log(`  Pass@3: ${chalk.cyan((result.passAtK["pass@3"] * 100).toFixed(1))}%`);
+      if (result.passAtK["pass@3"] !== undefined)
+        console.log(`  Pass@3: ${chalk.cyan((result.passAtK["pass@3"] * 100).toFixed(1))}%`);
       console.log(`  Avg Score: ${chalk.cyan(result.avgScore.toFixed(3))}`);
       console.log(`  Cost: ${chalk.yellow(`$${result.totalEstimatedCost.toFixed(4)}`)}`);
 

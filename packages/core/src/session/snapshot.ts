@@ -297,7 +297,60 @@ export namespace Snapshot {
       // Stage files
       if (files.length === 0) {
         // Track all changed files
-        await git.add(".");
+        // Respect user ignore files and keep Vellum state, dependency trees and
+        // large personal media out of automatic checkpoints, including old repos.
+        const exclude = [
+          ".vellum",
+          ".git",
+          "node_modules",
+          "dist",
+          "build",
+          "target",
+          ".cache",
+          "*.zip",
+          "*.tar",
+          "*.gz",
+          "*.mp4",
+          "*.mkv",
+          "*.mov",
+          "*.iso",
+          "*.exe",
+          "*.dmg",
+        ];
+        const pathspec = [
+          ".",
+          ...exclude.map((pattern) => `:(exclude,glob)**/${pattern}`),
+          ...exclude.map((pattern) => `:(exclude,glob)**/${pattern}/**`),
+        ];
+        const candidates = (
+          await git.raw([
+            "ls-files",
+            "--modified",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ...pathspec,
+          ])
+        )
+          .split("\0")
+          .filter(Boolean);
+        const batch: string[] = [];
+        for (const name of new Set(candidates)) {
+          const stat = await fs
+            .lstat(path.join(resolvedDir, name))
+            .catch((error: NodeJS.ErrnoException) => {
+              if (error.code === "ENOENT") return null;
+              throw error;
+            });
+          if (stat && (stat.size > 8 * 1024 * 1024 || stat.isDirectory())) continue;
+          batch.push(name);
+          if (batch.length === 64) {
+            await git.raw(["--literal-pathspecs", "add", "-A", "--", ...batch]);
+            batch.length = 0;
+          }
+        }
+        if (batch.length) await git.raw(["--literal-pathspecs", "add", "-A", "--", ...batch]);
       } else {
         // Track specific files
         for (const file of files) {
@@ -538,20 +591,12 @@ export namespace Snapshot {
       }
 
       // Get list of files in the snapshot
-      const filesOutput = await git.raw(["ls-tree", "-r", "--name-only", hash]);
-      const files = filesOutput
-        .trim()
-        .split("\n")
-        .filter((f) => f.trim() !== "");
-
-      if (files.length === 0) {
-        return Ok([]);
-      }
-
-      // Use read-tree to load the tree into index
-      await git.raw(["read-tree", hash]);
-
-      // Use checkout-index to restore files to working directory
+      const files = (await git.raw(["ls-tree", "-rz", "--name-only", hash]))
+        .split("\0")
+        .filter(Boolean);
+      // Reconcile files recorded by the shadow index, including tracked files
+      // added after this checkpoint. Leave unrelated untracked files alone.
+      await git.raw(["read-tree", "--reset", "-u", hash]);
       await git.raw(["checkout-index", "-f", "-a"]);
 
       return Ok(files);

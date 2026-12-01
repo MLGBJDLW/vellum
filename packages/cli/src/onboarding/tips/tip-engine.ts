@@ -47,7 +47,7 @@ export const BUILTIN_TIPS: Tip[] = [
   {
     id: "tip-shortcuts-mode",
     title: "Switch Modes",
-    content: "Use /mode to change between architect, code, debug modes.",
+    content: "Use /mode to inspect workflows or /orch to return to the personal assistant.",
     category: "shortcuts",
     trigger: {
       commands: ["mode"],
@@ -89,7 +89,7 @@ export const BUILTIN_TIPS: Tip[] = [
   {
     id: "tip-feature-tools",
     title: "Available Tools",
-    content: "Use /tools to see what Vellum can do for you.",
+    content: "Use /help tools to see tool-related commands.",
     category: "features",
     trigger: {
       screens: ["main"],
@@ -131,7 +131,7 @@ export const BUILTIN_TIPS: Tip[] = [
   {
     id: "tip-practice-review",
     title: "Review Before Commit",
-    content: "Use /mode review before committing to catch issues.",
+    content: "Ask Vellum to review the diff before committing.",
     category: "best-practices",
     trigger: {
       commands: ["commit", "git"],
@@ -160,7 +160,7 @@ export const BUILTIN_TIPS: Tip[] = [
   {
     id: "tip-error-debug-mode",
     title: "Debug Mode",
-    content: "Switch to /mode debug for focused error investigation.",
+    content: "Share the failing command and its output to start debugging.",
     category: "errors",
     trigger: {
       onError: true,
