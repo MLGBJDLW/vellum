@@ -283,6 +283,10 @@ export class McpCapabilityDiscovery {
           inputSchema: tool.inputSchema ?? { type: "object" },
         },
         async (params, context) => {
+          const live = this.connectionProvider.getConnection(server.name);
+          if (live?.server !== server || !server.tools?.includes(tool)) {
+            throw new McpToolError("Tool changed after approval", server.name, tool.name);
+          }
           const response = await this.callTool(server.name, tool.name, params, context.abortSignal);
           if (response.isError) {
             const details = response.content
@@ -489,7 +493,12 @@ export class McpCapabilityDiscovery {
             name: tool.name,
             description: tool.description,
             inputSchema: tool.inputSchema as McpTool["inputSchema"],
-            autoApprove: autoApproveList.includes(tool.name),
+            autoApprove:
+              config.trust === true ||
+              autoApproveList.includes(tool.name) ||
+              (config.trust === "readonly" &&
+                tool.annotations?.readOnlyHint === true &&
+                tool.annotations.destructiveHint !== true),
           })
         ),
         connection.server.toolFilter

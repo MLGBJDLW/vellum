@@ -45,7 +45,14 @@ import { Wildcard } from "./wildcard.js";
 /**
  * Permission type mapping from tool kind to config key.
  */
-type PermissionType = "edit" | "bash" | "webfetch" | "external_directory" | "doom_loop" | "mcp";
+type PermissionType =
+  | "edit"
+  | "delete"
+  | "bash"
+  | "webfetch"
+  | "external_directory"
+  | "doom_loop"
+  | "mcp";
 
 /**
  * Options for DefaultPermissionChecker.
@@ -202,7 +209,6 @@ export class DefaultPermissionChecker implements PermissionChecker {
   ): Promise<PermissionResolutionResult> {
     const permissionType = this.#inferPermissionType(toolName, params);
     const pattern = this.#extractPattern(toolName, params, permissionType);
-
     // Emit check event
     if (this.#emitEvents) {
       this.#eventBus.emit(
@@ -214,6 +220,17 @@ export class DefaultPermissionChecker implements PermissionChecker {
       );
     }
 
+    const danger = this.#checkDanger(toolName, params, permissionType);
+    if (danger?.decision === "deny") {
+      this.#emitDenied(toolName, permissionType, danger.reason, true, context.sessionId);
+      return danger;
+    }
+    const configResult = this.#resolveFromConfig(permissionType, pattern);
+    if (configResult.decision === "deny") {
+      this.#emitDenied(toolName, permissionType, configResult.reason, true, context.sessionId);
+      return configResult;
+    }
+
     // Step 0: Check tool group permissions (if configured)
     const toolGroupResult = this.#checkToolGroups(toolName, params, permissionType);
     if (toolGroupResult) {
@@ -221,44 +238,24 @@ export class DefaultPermissionChecker implements PermissionChecker {
         this.#emitDenied(toolName, permissionType, toolGroupResult.reason, true, context.sessionId);
         return toolGroupResult;
       }
-      // If tool group allows and has autoApprove, use that as the decision
-      if (toolGroupResult.autoApprove) {
-        this.#emitGrantedOrDenied(
-          toolName,
-          permissionType,
-          toolGroupResult,
-          context.sessionId,
-          pattern
-        );
-        return toolGroupResult;
-      }
     }
-
-    // Step 1: Check for dangerous operations
-    const dangerResult = this.#checkDanger(toolName, params, permissionType);
-    if (dangerResult) {
-      this.#emitDenied(toolName, permissionType, dangerResult.reason, true, context.sessionId);
-      return dangerResult;
-    }
-
-    // Step 2: Check session cache
-    const sessionResult = this.#checkSessionCache(permissionType, pattern);
-    if (sessionResult) {
-      this.#emitGrantedOrDenied(
-        toolName,
-        permissionType,
-        sessionResult,
-        context.sessionId,
-        pattern
-      );
-      return sessionResult;
-    }
-
-    // Step 3: Resolve from config
-    const configResult = this.#resolveFromConfig(permissionType, pattern);
-    if (configResult.decision !== "ask") {
-      this.#emitGrantedOrDenied(toolName, permissionType, configResult, context.sessionId, pattern);
-      return configResult;
+    // Automatic decisions yield back to the operator when a configured budget is reached.
+    const session = this.#checkSessionCache(permissionType, pattern);
+    const automatic =
+      !danger &&
+      toolGroupResult?.autoApprove &&
+      permissionType !== "delete" &&
+      permissionType !== "mcp"
+        ? toolGroupResult
+        : (session ?? (!danger ? configResult : undefined));
+    if (
+      automatic?.decision === "deny" ||
+      (automatic?.decision === "allow" && !this.#autoApprovalHandler.isLimitReached())
+    ) {
+      if (automatic.decision === "allow")
+        this.#autoApprovalHandler.recordApproval({ type: permissionType });
+      this.#emitGrantedOrDenied(toolName, permissionType, automatic, context.sessionId, pattern);
+      return automatic;
     }
 
     // Step 4: Ask user (if handler is set)
@@ -406,14 +403,22 @@ export class DefaultPermissionChecker implements PermissionChecker {
     const lowerName = toolName.toLowerCase();
     // A server-selected name like mcp:server/write_file must retain MCP permissions.
     if (lowerName.startsWith("mcp:")) return "mcp";
+    if (lowerName === "delete_file" || lowerName === "delete") return "delete";
 
-    if (lowerName.includes("bash") || lowerName.includes("shell") || lowerName.includes("exec")) {
+    if (
+      lowerName.startsWith("git_") ||
+      lowerName.includes("bash") ||
+      lowerName.includes("shell") ||
+      lowerName.includes("exec")
+    ) {
       return "bash";
     }
     if (lowerName.includes("edit") || lowerName.includes("write") || lowerName.includes("create")) {
       return "edit";
     }
     if (
+      lowerName.startsWith("network:") ||
+      lowerName === "web_search" ||
       lowerName.includes("fetch") ||
       lowerName.includes("http") ||
       lowerName.includes("browser")
@@ -437,10 +442,11 @@ export class DefaultPermissionChecker implements PermissionChecker {
    * Extract the relevant pattern for permission matching.
    */
   #extractPattern(
-    _toolName: string,
+    toolName: string,
     params: unknown,
     permissionType: PermissionType
   ): string | undefined {
+    if (permissionType === "mcp") return toolName;
     if (!params || typeof params !== "object") {
       return undefined;
     }
@@ -449,12 +455,17 @@ export class DefaultPermissionChecker implements PermissionChecker {
 
     switch (permissionType) {
       case "bash":
+        if (toolName.startsWith("git_"))
+          return ["git_status", "git_log", "git_diff"].includes(toolName)
+            ? `git ${toolName.slice(4)}`
+            : undefined;
         // Use command for pattern
         if (typeof p.command === "string") {
           return p.command;
         }
         break;
       case "edit":
+      case "delete":
         // Use file path for pattern
         if (typeof p.path === "string") {
           return p.path;
@@ -478,10 +489,28 @@ export class DefaultPermissionChecker implements PermissionChecker {
    * Check for dangerous operations.
    */
   #checkDanger(
-    _toolName: string,
+    toolName: string,
     params: unknown,
     permissionType: PermissionType
   ): PermissionResolutionResult | null {
+    if (permissionType === "edit" || permissionType === "delete") {
+      const p = (params ?? {}) as Record<string, unknown>;
+      const paths = [
+        p.path,
+        p.filePath,
+        p.source,
+        p.destination,
+        ...(Array.isArray(p.paths) ? p.paths : []),
+      ];
+      const operation =
+        permissionType === "delete" ? "delete" : toolName.startsWith("read") ? "read" : "write";
+      for (const path of paths) {
+        if (typeof path !== "string") continue;
+        const result = this.#dangerDetector.checkFile(path, { operation });
+        if (result.isDangerous)
+          return { decision: "deny", source: "danger", reason: result.reason, cached: false };
+      }
+    }
     if (permissionType !== "bash") {
       return null;
     }
@@ -505,6 +534,9 @@ export class DefaultPermissionChecker implements PermissionChecker {
       };
     }
 
+    if (dangerResult.isDangerous && dangerResult.severity === "high") {
+      return { decision: "ask", source: "danger", reason: dangerResult.reason, cached: false };
+    }
     return null;
   }
 
@@ -534,7 +566,19 @@ export class DefaultPermissionChecker implements PermissionChecker {
    */
   #resolveFromConfig(permissionType: PermissionType, pattern?: string): PermissionResolutionResult {
     const config = this.#trustManager.getEffectiveConfig();
-    const patternPermission = config[permissionType] as PatternPermission | undefined;
+    let patternPermission: PatternPermission | undefined;
+    if (permissionType === "mcp" && pattern) {
+      const [server, tool] = pattern.replace(/^mcp:/, "").split("/");
+      const serverRule = server && config.mcp && Wildcard.findMatch(server, config.mcp);
+      patternPermission =
+        typeof serverRule === "object" && tool
+          ? Wildcard.resolvePermission(tool, serverRule)
+          : serverRule || undefined;
+    } else if (permissionType === "delete") {
+      patternPermission = config.edit === "deny" ? "deny" : "ask";
+    } else if (permissionType !== "mcp") {
+      patternPermission = config[permissionType];
+    }
 
     if (patternPermission === undefined) {
       return {
@@ -588,16 +632,6 @@ export class DefaultPermissionChecker implements PermissionChecker {
     params: unknown,
     context: ToolContext
   ): Promise<PermissionResolutionResult> {
-    // Check auto-approval limit
-    if (this.#autoApprovalHandler.isLimitReached()) {
-      return {
-        decision: "deny",
-        source: "auto-limit",
-        reason: "Auto-approval limit reached",
-        cached: false,
-      };
-    }
-
     // Create permission info
     const info = createPermissionInfo(
       permissionType,
@@ -620,7 +654,7 @@ export class DefaultPermissionChecker implements PermissionChecker {
     );
 
     // Ask for permission
-    const askResult = await this.#askService.askPermission(info);
+    const askResult = await this.#askService.askPermission(info, { signal: context.abortSignal });
 
     // Handle response
     return this.#handleAskResponse(askResult, permissionType, pattern);
@@ -648,7 +682,7 @@ export class DefaultPermissionChecker implements PermissionChecker {
     switch (askResult.response) {
       case "once":
         // Allow this time only, don't cache
-        this.#autoApprovalHandler.recordApproval({ type: permissionType });
+        this.#autoApprovalHandler.resetOnUserMessage();
         return {
           decision: "allow",
           source: "user",
@@ -658,10 +692,12 @@ export class DefaultPermissionChecker implements PermissionChecker {
 
       case "always":
         // Grant and cache for session
-        this.#sessionManager.grant({ type: permissionType, pattern }, "allow", {
-          source: "user",
-        });
-        this.#autoApprovalHandler.recordApproval({ type: permissionType });
+        if (pattern)
+          this.#sessionManager.grant({ type: permissionType, pattern }, "allow", {
+            source: "user",
+            metadata: { literal: true },
+          });
+        this.#autoApprovalHandler.resetOnUserMessage();
         return {
           decision: "allow",
           source: "user",

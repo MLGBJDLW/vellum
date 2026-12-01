@@ -66,7 +66,7 @@ export function useToolApprovalController(
 
       // Resolve any core permission prompt associated with this execution.
       // (No-op if none is pending.)
-      respondToPermissionRequest(activeApproval.id, mode);
+      if (respondToPermissionRequest(activeApproval.id, mode)) return;
 
       // If an AgentLoop is driving tool execution, resume it.
       // AgentLoop only supports a single pending permission at a time.
@@ -78,7 +78,7 @@ export function useToolApprovalController(
   const rejectActive = useCallback(() => {
     if (!activeApproval) return;
 
-    respondToPermissionRequest(activeApproval.id, "reject");
+    if (respondToPermissionRequest(activeApproval.id, "reject")) return;
     agentLoop?.denyPermission();
   }, [activeApproval, respondToPermissionRequest, agentLoop]);
 

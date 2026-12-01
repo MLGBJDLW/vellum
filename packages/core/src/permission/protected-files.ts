@@ -157,6 +157,7 @@ export class ProtectedFilesManager {
 
     // Extract the filename for matching
     const filename = basename(normalizedPath);
+    if (!filename || filename === "." || filename === "..") return false;
 
     // If it's already just a filename (no path separators), check directly
     if (!normalizedPath.includes("/") && !this.#isAbsolutePath(normalizedPath)) {

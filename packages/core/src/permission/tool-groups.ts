@@ -11,6 +11,7 @@
  */
 
 import { z } from "zod";
+import { BUILTIN_TOOL_GROUPS } from "../tool/groups.js";
 
 // ============================================
 // Tool Group Names
@@ -34,6 +35,8 @@ export const PERMISSION_TOOL_GROUP_NAMES = [
   "web",
   "mcp",
   "memory",
+  "agent",
+  "lsp",
 ] as const;
 
 /**
@@ -102,47 +105,27 @@ export interface ToolGroupDefinition {
 export const PERMISSION_TOOL_GROUPS: Record<PermissionToolGroupName, ToolGroupDefinition> = {
   filesystem: {
     name: "filesystem",
-    tools: [
-      "read_file",
-      "write_file",
-      "list_dir",
-      "search_files",
-      "codebase_search",
-      "apply_diff",
-      "apply_patch",
-      "search_and_replace",
-      "smart_edit",
-    ],
+    tools: [...BUILTIN_TOOL_GROUPS.read.tools, ...BUILTIN_TOOL_GROUPS.edit.tools].filter(
+      (name) => !["doc_lookup", "recall_memory", "save_memory", "skill"].includes(name)
+    ),
     description: "File system read/write operations",
   },
 
   git: {
     name: "git",
-    tools: [
-      "git_status",
-      "git_diff",
-      "git_log",
-      "git_commit",
-      "git_stash",
-      "git_fetch",
-      "git_pull",
-      "git_push",
-      "git_remote",
-      "git_generate_pr",
-      "git_conflict_info",
-    ],
+    tools: BUILTIN_TOOL_GROUPS.git.tools,
     description: "Git version control operations",
   },
 
   shell: {
     name: "shell",
-    tools: ["bash", "shell"],
+    tools: BUILTIN_TOOL_GROUPS.execute.tools,
     description: "Shell command execution",
   },
 
   web: {
     name: "web",
-    tools: ["browser", "fetch_tool", "search_tool", "web_fetch", "web_search"],
+    tools: BUILTIN_TOOL_GROUPS.browser.tools,
     description: "Web browsing and HTTP operations",
   },
 
@@ -152,6 +135,16 @@ export const PERMISSION_TOOL_GROUPS: Record<PermissionToolGroupName, ToolGroupDe
     description: "Model Context Protocol tools (dynamically loaded)",
   },
 
+  agent: {
+    name: "agent",
+    tools: BUILTIN_TOOL_GROUPS.agent.tools,
+    description: "Agent tasks and control",
+  },
+  lsp: {
+    name: "lsp",
+    tools: BUILTIN_TOOL_GROUPS.lsp.tools,
+    description: "Language server operations",
+  },
   memory: {
     name: "memory",
     tools: ["save_memory", "recall_memory", "doc_lookup", "skill"],
@@ -170,6 +163,8 @@ export const PERMISSION_TOOL_GROUPS: Record<PermissionToolGroupName, ToolGroupDe
 export const READ_ONLY_FILESYSTEM_TOOLS = [
   "read_file",
   "list_dir",
+  "glob",
+  "read_many_files",
   "search_files",
   "codebase_search",
 ] as const;
@@ -199,6 +194,7 @@ export function isReadOnlyFilesystemTool(toolName: string): boolean {
  * ```
  */
 export function findToolGroupForTool(toolName: string): PermissionToolGroupName | undefined {
+  if (toolName.startsWith("mcp:")) return "mcp";
   for (const [groupName, definition] of Object.entries(PERMISSION_TOOL_GROUPS)) {
     if (definition.tools.includes(toolName)) {
       return groupName as PermissionToolGroupName;
@@ -284,9 +280,8 @@ export function isToolAllowedByGroups(
   // Find which group this tool belongs to
   const toolGroup = findToolGroupForTool(toolName);
 
-  // Tool not in any known group - allow it (custom/unknown tools pass through)
   if (!toolGroup) {
-    return { allowed: true };
+    return { allowed: false, reason: "Tool does not belong to a configured permission group" };
   }
 
   // Find the config for this group
@@ -324,9 +319,8 @@ export function isToolAllowedByGroups(
           reason: `File "${filePath}" does not match allowed pattern: ${groupConfig.fileRegex}`,
         };
       }
-    } catch (e) {
-      // Invalid regex - log warning and allow (fail open for invalid config)
-      console.warn(`Invalid fileRegex pattern "${groupConfig.fileRegex}": ${e}`);
+    } catch {
+      return { allowed: false, reason: "Invalid fileRegex in permission configuration" };
     }
   }
 

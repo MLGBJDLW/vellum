@@ -158,99 +158,45 @@ export class PermissionAskService {
    * @param options - Optional overrides
    * @returns Ask result with response and metadata
    */
-  async askPermission(info: PermissionInfo, options?: { timeoutMs?: number }): Promise<AskResult> {
+  async askPermission(
+    info: PermissionInfo,
+    options?: { timeoutMs?: number; signal?: AbortSignal }
+  ): Promise<AskResult> {
     const startTime = Date.now();
     const timeoutMs = options?.timeoutMs ?? this.#defaultTimeoutMs;
-
-    // No handler - reject immediately
-    if (!this.#handler) {
-      return {
-        response: "reject",
-        timedOut: false,
-        durationMs: Date.now() - startTime,
-      };
+    const timeout = new AbortController();
+    if (!this.#handler || options?.signal?.aborted) {
+      return { response: "reject", timedOut: false, durationMs: 0 };
     }
-
-    // Create abort controller for timeout
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-      const context: AskContext = {
-        timeoutMs,
-        signal: controller.signal,
-      };
-
-      // Race between handler and timeout
-      const response = await Promise.race([
-        this.#handler(info, context),
-        this.#createTimeoutPromise(timeoutMs, controller.signal),
-      ]);
-
-      clearTimeout(timeoutId);
-
-      // Handler returned undefined or timeout occurred
-      if (response === undefined) {
-        return {
-          response: "reject",
-          timedOut: controller.signal.aborted,
-          durationMs: Date.now() - startTime,
-        };
-      }
-
-      return {
-        response,
-        timedOut: false,
-        durationMs: Date.now() - startTime,
-      };
-    } catch (error) {
-      clearTimeout(timeoutId);
-
-      // AbortError means timeout
-      if (error instanceof Error && error.name === "AbortError") {
-        return {
-          response: "reject",
-          timedOut: true,
-          durationMs: Date.now() - startTime,
-        };
-      }
-
-      // Any other error - reject
-      return {
-        response: "reject",
-        timedOut: false,
-        durationMs: Date.now() - startTime,
-      };
-    }
-  }
-
-  /**
-   * Create a promise that rejects after timeout.
-   */
-  #createTimeoutPromise(timeoutMs: number, signal: AbortSignal): Promise<undefined> {
-    return new Promise((_, reject) => {
-      const timeoutId = setTimeout(() => {
-        const error = new Error("Permission prompt timed out");
-        error.name = "AbortError";
-        reject(error);
-      }, timeoutMs);
-
-      // If already aborted, reject immediately
-      if (signal.aborted) {
-        clearTimeout(timeoutId);
-        const error = new Error("Permission prompt timed out");
-        error.name = "AbortError";
-        reject(error);
-      }
-
-      // Clean up if signal aborts
-      signal.addEventListener("abort", () => {
-        clearTimeout(timeoutId);
-        const error = new Error("Permission prompt timed out");
-        error.name = "AbortError";
-        reject(error);
-      });
+    const signal = options?.signal
+      ? AbortSignal.any([timeout.signal, options.signal])
+      : timeout.signal;
+    let abort: () => void = () => {};
+    const interrupted = new Promise<undefined>((resolve) => {
+      abort = () => resolve(undefined);
+      signal.addEventListener("abort", abort, { once: true });
     });
+    const timer = setTimeout(() => timeout.abort(), timeoutMs);
+    try {
+      const response = await Promise.race([
+        interrupted,
+        this.#handler(info, { signal, timeoutMs }),
+      ]);
+      return {
+        response: signal.aborted ? "reject" : (response ?? "reject"),
+        timedOut: timeout.signal.aborted,
+        durationMs: Date.now() - startTime,
+      };
+    } catch {
+      return {
+        response: "reject",
+        timedOut: timeout.signal.aborted,
+        durationMs: Date.now() - startTime,
+      };
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+    }
   }
 
   /**

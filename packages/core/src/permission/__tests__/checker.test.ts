@@ -146,6 +146,24 @@ describe("DefaultPermissionChecker", () => {
       expect(handler).not.toHaveBeenCalled();
     });
 
+    it("remembers only the approved MCP tool and looks up nested server rules", async () => {
+      const askHandler = createMockHandler("always");
+      const c = new DefaultPermissionChecker({
+        askHandler,
+        trustManager: new TrustManager({
+          config: { mcp: { notes: { list: "allow", publish: "deny" } } },
+        }),
+      });
+      const ctx = createTestContext();
+      expect(await c.checkPermission("mcp:notes/list", {}, ctx)).toBe("allow");
+      expect(await c.checkPermission("mcp:notes/publish", {}, ctx)).toBe("deny");
+      expect(askHandler).not.toHaveBeenCalled();
+      for (const name of ["mcp:notes/read", "mcp:notes/read", "mcp:calendar/read"]) {
+        expect(await c.checkPermission(name, {}, ctx)).toBe("allow");
+      }
+      expect(askHandler).toHaveBeenCalledTimes(2);
+    });
+
     it("should cache 'always' response", async () => {
       const handler = createMockHandler("always");
       const c = new DefaultPermissionChecker({
@@ -275,21 +293,20 @@ describe("DefaultPermissionChecker", () => {
   // ============================================
 
   describe("checkPermission - auto-approval limits", () => {
-    it("should deny when auto-approval limit reached", async () => {
+    it("asks the user at the automatic approval limit and continues after confirmation", async () => {
       const handler = createMockHandler("once");
       const trustManager = new TrustManager({ config: { bash: "ask" } });
       const c = new DefaultPermissionChecker({ trustManager, askHandler: handler });
       const context = createTestContext();
 
-      // Exhaust auto-approval limit (default 100)
+      // Exhaust the automatic limit using operations allowed by configuration.
       for (let i = 0; i < 100; i++) {
-        await c.checkPermission("bash", { command: `echo ${i}` }, context);
+        await c.checkPermission("write_file", { path: `note-${i}.md` }, context);
       }
 
-      // Next one should be denied
-      const decision = await c.checkPermission("bash", { command: "echo 100" }, context);
-
-      expect(decision).toBe("deny");
+      const decision = await c.checkPermission("write_file", { path: "next.md" }, context);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(decision).toBe("allow");
     });
   });
 
@@ -407,7 +424,7 @@ describe("DefaultPermissionChecker", () => {
 
     it("should reset auto-approval counter", async () => {
       const handler = createMockHandler("once");
-      const trustManager = new TrustManager({ config: { bash: "ask" } });
+      const trustManager = new TrustManager({ config: { bash: "allow" } });
       const c = new DefaultPermissionChecker({ trustManager, askHandler: handler });
       const context = createTestContext();
 

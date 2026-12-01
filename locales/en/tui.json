@@ -43,7 +43,12 @@
     "emptyMessage": "Message cannot be empty",
     "submit": "Send",
     "cancel": "Cancel",
-    "clear": "Clear"
+    "clear": "Clear",
+    "shell": "Shell command (local) · Esc to chat",
+    "followup": "Reply to follow-up...",
+    "steer": "Add an instruction… Enter to steer",
+    "messageOrShell": "Message, /command, or ~ for shell",
+    "sandbox": "Message or /command · sandbox active"
   },
   "permission": {
     "title": "Permission Required",
@@ -162,99 +167,99 @@
     "providerNav": "Use ↑/↓ to navigate, Enter to select",
     "apiKeyRequired": "(requires API key)",
     "noApiKeyNeeded": "(local, no key needed)",
-    "selectMode": "Your personal assistant:",
+    "selectMode": "Your Personal Assistant:",
     "modeNav": "Use ↑/↓ to navigate, Enter to select",
-    "modeSwitchHint": "You can change this anytime with /mode"
+    "modeSwitchHint": "Tip: /orch or Alt+0 returns to your personal assistant"
   },
   "providers": {
     "anthropic": {
-      "name": "Anthropic Claude",
-      "description": "Claude 4.5 Opus - Best for coding tasks",
+      "name": "Anthropic",
+      "description": "Claude models for reasoning, writing, and tools",
       "shortcut": "[A]"
     },
     "openai": {
       "name": "OpenAI",
-      "description": "GPT 5.2 - Versatile and powerful",
+      "description": "GPT models for personal assistance",
       "shortcut": "[O]"
     },
     "google": {
       "name": "Google AI",
-      "description": "Gemini 3 Pro - Latest Google model",
+      "description": "Google Gemini multimodal models",
       "shortcut": "[G]"
     },
     "mistral": {
       "name": "Mistral AI",
-      "description": "Mistral Large - European alternative",
+      "description": "Open weight models",
       "shortcut": "[M]"
     },
     "groq": {
       "name": "Groq",
       "description": "Ultra-fast inference",
-      "shortcut": "[*]"
+      "shortcut": "[R]"
     },
     "openrouter": {
       "name": "OpenRouter",
-      "description": "Access multiple models with one API key",
-      "shortcut": "[R]"
+      "description": "Multi-provider gateway",
+      "shortcut": "[X]"
     },
     "deepseek": {
       "name": "DeepSeek",
-      "description": "DeepSeek V3 - High performance",
+      "description": "DeepSeek reasoning and chat",
       "shortcut": "[D]"
     },
     "qwen": {
       "name": "Qwen",
-      "description": "Alibaba's flagship model",
+      "description": "Alibaba Qwen models",
       "shortcut": "[Q]"
     },
     "moonshot": {
       "name": "Moonshot",
-      "description": "Kimi - Conversational AI",
-      "shortcut": "[K]"
+      "description": "Kimi models",
+      "shortcut": "[S]"
     },
     "ollama": {
-      "name": "Ollama (Local)",
-      "description": "Run models locally - No API key needed",
+      "name": "Ollama",
+      "description": "Local models",
       "shortcut": "[L]"
     },
     "xai": {
-      "name": "xAI (Grok)",
-      "description": "Grok - xAI's flagship model",
+      "name": "xAI",
+      "description": "Grok models",
       "shortcut": "[X]"
     },
     "lmstudio": {
       "name": "LM Studio",
-      "description": "Local LLM with LM Studio",
-      "shortcut": "[S]"
+      "description": "Local model server",
+      "shortcut": "[L]"
     },
     "zhipu": {
-      "name": "Zhipu AI",
-      "description": "GLM-4 - Chinese language model",
+      "name": "Zhipu",
+      "description": "GLM models",
       "shortcut": "[Z]"
     },
     "yi": {
-      "name": "Yi (01.AI)",
-      "description": "Yi series models",
+      "name": "Yi",
+      "description": "01.AI models",
       "shortcut": "[Y]"
     },
     "baichuan": {
-      "name": "Baichuan AI",
-      "description": "Baichuan Chinese AI model",
+      "name": "Baichuan",
+      "description": "Baichuan models",
       "shortcut": "[B]"
     },
     "doubao": {
       "name": "Doubao",
-      "description": "ByteDance's AI assistant",
-      "shortcut": "[T]"
+      "description": "ByteDance Ark models",
+      "shortcut": "[D]"
     },
     "minimax": {
       "name": "MiniMax",
-      "description": "MiniMax AI model",
-      "shortcut": "[I]"
+      "description": "MiniMax models",
+      "shortcut": "[M]"
     }
   },
   "update": {
-    "available": "Update Available",
+    "available": "Update available",
     "current": "Current: ",
     "latest": "Latest: ",
     "upgradeHint": "Click the version or enter /upgrade",
@@ -263,29 +268,36 @@
     "availableVersion": "v{{version}} available",
     "upToDate": "v{{version}} · up to date",
     "restart": "v{{version}} installed · restart Vellum",
-    "unavailable": "v{{version}} · update check unavailable · /upgrade to retry"
+    "unavailable": "v{{version}} · update check unavailable · /upgrade to retry",
+    "confirm": "Update Vellum v{{current}} → v{{version}}?",
+    "action": "Update",
+    "checking": "Checking for updates…",
+    "installing": "Installing Vellum v{{version}}…",
+    "cancelled": "Installation cancelled. Run /upgrade to check again.",
+    "failed": "Update failed.",
+    "description": "Check for a new Vellum release and install it"
   },
   "todo": {
-    "title": "Todo List",
-    "empty": "No todos yet.",
-    "emptyHint": "Use the todo_manage tool to add tasks.",
+    "title": "Tasks",
+    "empty": "No active tasks",
+    "emptyHint": "Ask Vellum to plan or organize a task.",
     "filter": "Filter: ",
     "filterHint": "Tab to cycle filters",
-    "keybindings": "j/k: navigate • Tab: filter • Enter: expand • r: refresh",
+    "keybindings": "↑/↓ navigate · Enter details",
     "created": "Created: ",
     "completed": "Completed: ",
-    "noMatch": "No {{filter}} todos found.",
-    "changeFilter": "Press Tab to change filter."
+    "noMatch": "No {{filter}} tasks",
+    "changeFilter": "Press Tab to change filter"
   },
   "memory": {
-    "title": "Project Memory",
-    "empty": "No memories saved yet.",
-    "emptyHint": "Use the memory tool to save important context.",
+    "title": "Memory",
+    "empty": "No memories yet",
+    "emptyHint": "Memories will appear here as the assistant learns",
     "created": "Created: ",
     "updated": "Updated: ",
     "tags": "Tags: ",
     "importance": "Importance: ",
-    "keybindings": "j/k: navigate • Enter: view • g/G: first/last",
+    "keybindings": "↑/↓ navigate · Enter details",
     "entry": "entry",
     "entries": "entries"
   },
@@ -295,9 +307,9 @@
     "keybindings": "↑↓ navigate • Enter select • Esc close"
   },
   "modeSelector": {
-    "title": "Personal Assistant:",
+    "title": "Select Mode:",
     "current": "(current)",
-    "keybindings": "Enter return to orch • Legacy workflows available through /mode"
+    "keybindings": "↑↓ navigate • Enter select • 1-4 choose mode"
   },
   "session": {
     "closeHint": "Press Esc or q to close",
@@ -305,8 +317,8 @@
     "closeKey": "Esc/q close"
   },
   "thinking": {
-    "expandHint": "(press Ctrl+E to expand)",
-    "collapseHint": "(press Ctrl+E to collapse)",
+    "expandHint": "(press Enter to expand)",
+    "collapseHint": "(press Enter to collapse)",
     "label": "Thinking..."
   },
   "splash": {
@@ -330,37 +342,37 @@
     "output": "Output: ",
     "total": "Total: ",
     "tokens": "tokens",
-    "cacheRead": "Cache (R): ",
-    "cacheWrite": "Cache (W): ",
+    "cacheRead": "Cache read: ",
+    "cacheWrite": "Cache write: ",
     "reasoning": "Reasoning: ",
     "cost": "Cost: ",
     "sessionCost": "Session Cost"
   },
   "agent": {
-    "progress": "Progress: ",
+    "progress": "Progress",
     "noTasks": "No tasks",
-    "taskChain": "Task Chain: "
+    "taskChain": "Task chain"
   },
   "backtrack": {
-    "keybindings": "↑↓ navigate • Enter select • Esc close",
-    "selectBranch": "Select Branch",
+    "keybindings": "Ctrl+Z: Undo • Ctrl+Y: Redo",
+    "selectBranch": "Select branch",
     "current": "(current)",
     "undo": "Undo",
     "redo": "Redo",
     "fork": "fork",
     "forks": "forks",
-    "switchBranch": "switch branch",
-    "newBranch": "new branch"
+    "switchBranch": "Switch branch",
+    "newBranch": "New branch"
   },
   "tip": {
-    "dismiss": "dismiss",
+    "dismiss": "Dismiss",
     "relatedLesson": "Related lesson"
   },
   "code": {
-    "copy": "[Copy]"
+    "copy": "Copy code"
   },
   "persistence": {
-    "saving": "Saving...",
+    "saving": "Saving",
     "saved": "Saved",
     "unsaved": "Unsaved",
     "saveError": "Save failed",
@@ -376,5 +388,58 @@
       "success": "Rolled back successfully",
       "failed": "Rollback failed"
     }
+  },
+  "subagents": {
+    "title": "Subagents",
+    "empty": "Delegated work will appear here",
+    "queued": "Queued",
+    "running": "Working",
+    "waiting": "Waiting",
+    "completed": "Done",
+    "failed": "Failed",
+    "cancelled": "Cancelled",
+    "interrupted": "Interrupted",
+    "turns": "{{count}} turns",
+    "tokens": "{{count}} tokens",
+    "keys": "↑/↓ · Enter details",
+    "focus": "[a] inspect",
+    "switch": "[a] switch"
+  },
+  "turn": {
+    "complete": "Turn complete",
+    "unanswered": "Turn stopped without a final answer",
+    "stopped": "Turn stopped · {{reason}}",
+    "reason": {
+      "max_steps": "step limit",
+      "max_tokens": "token limit",
+      "max_time": "time limit",
+      "cost_limit": "budget limit",
+      "doom_loop": "repeated tool calls",
+      "llm_stuck": "no progress",
+      "cancelled": "cancelled",
+      "error": "error",
+      "content_filter": "content filter"
+    }
+  },
+  "sidebar": {
+    "todo": "Tasks",
+    "memory": "Memory",
+    "tools": "Activity",
+    "mcp": "Connections",
+    "snapshots": "Checkpoints",
+    "lsp": "Code tools",
+    "help": "Help",
+    "focusHint": "Alt+B focus · Alt+K hide",
+    "activeHint": "Alt+←/→ panels · Esc chat"
+  },
+  "approvalPolicy": {
+    "choose": "Choose an approval policy (current: {{policy}})",
+    "saved": "Approval policy set to {{policy}}.",
+    "unsaved": "Changed for this session. Could not save the approval preference.",
+    "capped": "Full automation requires a trusted workspace. Current effective policy: auto-edit.",
+    "sug": "Ask before changes and commands",
+    "auto": "Allow workspace edits, ask about commands",
+    "request": "Use the default rules and ask for other operations",
+    "full": "Automatically approve most operations in trusted workspaces"
   }
 }
