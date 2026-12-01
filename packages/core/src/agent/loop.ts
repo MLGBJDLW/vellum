@@ -22,6 +22,7 @@ import type { LLMLogger } from "../logger/llm-logger.js";
 import type { Logger } from "../logger/logger.js";
 import { ProjectMemoryService } from "../memory/service.js";
 import { DefaultPermissionChecker } from "../permission/checker.js";
+import { shellSessionPermission } from "../permission/shell-session.js";
 import type { TrustPreset } from "../permission/types.js";
 import {
   createAssistantMessage,
@@ -2299,13 +2300,23 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         "insert_at_line",
         "search_and_replace",
         "apply_diff",
+        "apply_patch",
         "smart_edit",
         "create_directory",
         "delete_file",
       ];
-      const executionContext: ToolContext = {
-        ...toolContext,
-        checkPermission: async (action, resource) => {
+      if (this.config.permissionChecker?.reuseCallApproval) {
+        const sessionPermission =
+          call.name === "shell_session" ? shellSessionPermission(call.input) : undefined;
+        toolContext.checkPermission = async (action, resource, scope) => {
+          if (
+            sessionPermission &&
+            action === "shell" &&
+            resource === sessionPermission.command &&
+            scope?.action === sessionPermission.scope.action &&
+            scope.processId === sessionPermission.scope.processId
+          )
+            return true;
           if (
             resource &&
             action === "shell" &&
@@ -2327,9 +2338,9 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
             resource === call.input.url
           )
             return true;
-          return nestedCheck(action, resource);
-        },
-      };
+          return nestedCheck(action, resource, scope);
+        };
+      }
       // Permission allowed - now we can emit toolStart and execute
       this.emit("toolStart", call.id, call.name, call.input);
       // Read-only continuations reuse the evidence snapshot for this user turn.
@@ -2338,9 +2349,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       const executionResult = await this.toolExecutor.execute(
         call.name,
         call.input,
-        this.config.permissionChecker instanceof DefaultPermissionChecker
-          ? executionContext
-          : toolContext,
+        toolContext,
         permission === "ask" || this.config.permissionChecker instanceof DefaultPermissionChecker
           ? { permissionOverride: "allow" }
           : undefined
@@ -2670,6 +2679,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     const checkPermission = async (
       action: string,
       resource?: string,
+      scope?: { action: string; processId?: string },
       signal?: AbortSignal
     ): Promise<boolean> => {
       const lowerAction = action.toLowerCase();
@@ -2694,7 +2704,14 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         }
       }
 
-      const decision = await this.toolExecutor.checkPermission(action, params, {
+      const shellSession =
+        toolName === "shell_session" &&
+        action === "shell" &&
+        scope &&
+        this.config.permissionChecker?.reuseCallApproval;
+      const name = shellSession ? "shell_session" : action;
+      const input = shellSession ? { ...scope, data: resource } : params;
+      const decision = await this.toolExecutor.checkPermission(name, input, {
         workingDir: this.config.cwd,
         sessionId: this.config.sessionId,
         messageId: this.context.messageId,
@@ -2707,7 +2724,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
       });
 
       return decision === "ask"
-        ? this.requestToolApproval(callId, action, params)
+        ? this.requestToolApproval(callId, name, input)
         : decision === "allow";
     };
 
@@ -2731,7 +2748,7 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
         this.config.permissionChecker instanceof DefaultPermissionChecker &&
         !this.config.parentSessionId &&
         (this.config.agentLevel ?? 0) === 0
-          ? (path, signal) => checkPermission("read_external_file", path, signal)
+          ? (path, signal) => checkPermission("read_external_file", path, undefined, signal)
           : undefined,
       switchWorkspace: this.config.prepareWorkspace
         ? (path, signal) => this.switchWorkspace(path, signal)
@@ -2842,9 +2859,6 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
     }
 
     try {
-      // The worker revalidates its tool allowlist at execution time. Keep the parent's
-      // interactive answer for that exact call across those two worker checks.
-      const approvedWorkerCalls = new WeakMap<ToolContext, { name: string; input: unknown }>();
       const delegated = await this.config.orchestrator.executeTask(task, 2, {
         executionId: signal.delegationId,
         parentSessionId: this.config.sessionId,
@@ -2904,19 +2918,9 @@ export class AgentLoop extends EventEmitter<AgentLoopEvents> {
           recordUsage: (usage, source) => this.recordDelegatedUsage(usage, source),
         },
         permissionChecker: {
+          reuseCallApproval: this.config.permissionChecker?.reuseCallApproval,
           checkPermission: async (name, input, context) => {
-            const receipt = approvedWorkerCalls.get(context);
-            if (receipt?.name === name && receipt.input === input) {
-              approvedWorkerCalls.delete(context);
-              return "allow";
-            }
             const decision = await this.toolExecutor.checkPermission(name, input, context);
-            if (
-              decision === "allow" &&
-              this.config.permissionChecker instanceof DefaultPermissionChecker
-            ) {
-              approvedWorkerCalls.set(context, { name, input });
-            }
             if (decision !== "ask") return decision;
             if (children.size === 0) publish({ status: "waiting", toolName: name });
             const approved = await this.requestToolApproval(

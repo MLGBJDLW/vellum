@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { shellSessionPermission } from "../permission/shell-session.js";
 import { defineTool, fail, ok } from "../types/index.js";
 import { manageShellSession } from "./utils/background-shell.js";
 import { getSandboxOptions } from "./utils/shell-helpers.js";
@@ -22,11 +23,9 @@ export const shellSessionTool = defineTool({
     if (ctx.abortSignal.aborted) return fail("Operation was cancelled");
     if (getSandboxOptions(ctx)?.enabled)
       return fail("Background shell access unavailable in this sandbox");
-    const resource =
-      input.action === "write"
-        ? (input.data ?? "")
-        : `shell_session ${input.action} ${input.processId ?? ""}`;
-    if (!(await ctx.checkPermission("shell", resource)))
+    const permission = shellSessionPermission(input);
+    if (!permission) return fail("A process ID and valid action input are required");
+    if (!(await ctx.checkPermission("shell", permission.command, permission.scope)))
       return fail("Permission denied for shell session");
     try {
       return ok(await manageShellSession(ctx.sessionId, input.action, input.processId, input.data));

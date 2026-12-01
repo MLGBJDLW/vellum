@@ -8,15 +8,19 @@
  * - State transitions
  */
 
+import { resolve } from "node:path";
 import type { TokenUsage } from "@vellum/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ORCH_MODE, VIBE_MODE } from "../../agent/coding-modes.js";
 import { AgentLoop, type AgentLoopConfig } from "../../agent/loop.js";
 import { AgentRetryManager } from "../../agent/retry-manager.js";
+import { shellSessionTool } from "../../builtin/shell-session.js";
 import { detectShell as detectExecutionShell } from "../../builtin/utils/shell-helpers.js";
 import { CostService } from "../../cost/service.js";
 import { ErrorCode } from "../../errors/index.js";
+import { DefaultPermissionChecker } from "../../permission/checker.js";
+import { TrustPresetManager } from "../../permission/trust-manager.js";
 import { PromptBuilder } from "../../prompts/prompt-builder.js";
 import type { SessionMessage } from "../../session/index.js";
 import { UnifiedToolContainer } from "../../tool/container.js";
@@ -1054,6 +1058,86 @@ describe("AgentLoop Integration (T034)", () => {
       expect(toolCalls[0]).toEqual({ id: "tool-1", name: "read_file" });
       expect(toolStarts).toContain("tool-1:read_file");
       expect(toolEnds).toContain("tool-1:read_file");
+    });
+
+    it("binds background stdin approval to its process across the real builtin check", async () => {
+      const input = {
+        action: "write" as const,
+        data: "hello",
+        processId: "6948fc25-da30-42da-bc50-196b78126644",
+      };
+      vi.mocked(LLM.stream)
+        .mockReturnValueOnce(
+          createMockStream([
+            { type: "toolCall", id: "stdin", name: "shell_session", input },
+            { type: "done", stopReason: "tool_use" },
+          ]) as ReturnType<typeof LLM.stream>
+        )
+        .mockReturnValueOnce(
+          createMockStream([{ type: "done", stopReason: "end_turn" }]) as ReturnType<
+            typeof LLM.stream
+          >
+        );
+      const askHandler = vi.fn(async () => "once" as const);
+      const permissionChecker = new DefaultPermissionChecker({
+        trustManager: new TrustPresetManager({ approvalPolicy: "auto-edit" }),
+        askHandler,
+      });
+      const executor = new ToolExecutor({ permissionChecker });
+      executor.registerTool({
+        ...shellSessionTool,
+        async execute(payload: Parameters<typeof shellSessionTool.execute>[0], ctx) {
+          // Neither ID belongs to a running job. Both real calls stop at the ownership check.
+          await shellSessionTool.execute(payload, ctx);
+          return shellSessionTool.execute(
+            { ...payload, processId: "4e126765-e519-4db6-ab9d-d839ebb145ee" },
+            ctx
+          );
+        },
+      });
+      const loop = new AgentLoop({ ...config, toolExecutor: executor, permissionChecker });
+      loop.addMessage(createSessionMessage("user", "Write to the session"));
+      await loop.run();
+      expect(askHandler).toHaveBeenCalledTimes(2);
+    });
+
+    it("reuses an approval only for the same patch and file", async () => {
+      vi.mocked(LLM.stream)
+        .mockReturnValueOnce(
+          createMockStream([
+            { type: "toolCall", id: "patch", name: "apply_patch", input: { path: "notes.txt" } },
+            { type: "done", stopReason: "tool_use" },
+          ]) as ReturnType<typeof LLM.stream>
+        )
+        .mockReturnValueOnce(
+          createMockStream([
+            { type: "text", content: "Done" },
+            { type: "done", stopReason: "end_turn" },
+          ]) as ReturnType<typeof LLM.stream>
+        );
+      const askHandler = vi.fn(async () => "once" as const);
+      const permissionChecker = new DefaultPermissionChecker({
+        trustManager: new TrustPresetManager({ cliPreset: "cautious" }),
+        askHandler,
+      });
+      const executor = new ToolExecutor({ permissionChecker });
+      executor.registerTool({
+        definition: {
+          name: "apply_patch",
+          description: "Exercise the builtin patch permission checks",
+          parameters: z.object({ path: z.string() }),
+          kind: "write",
+        },
+        execute: async ({ path }, ctx) => {
+          await ctx.checkPermission("write", resolve(ctx.workingDir, path));
+          await ctx.checkPermission("write", resolve(ctx.workingDir, "separate.txt"));
+          return { success: true, output: "ok" };
+        },
+      });
+      const loop = new AgentLoop({ ...config, toolExecutor: executor, permissionChecker });
+      loop.addMessage(createSessionMessage("user", "Patch the note"));
+      await loop.run();
+      expect(askHandler.mock.calls).toHaveLength(2);
     });
 
     it("resumes tool execution after permission is granted", async () => {

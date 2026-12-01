@@ -31,7 +31,18 @@ vellum chat --approval auto-edit
 git diff | vellum run --json "Review this diff"
 ```
 
-The headless command accepts a prompt, piped UTF-8 input, or both. It streams assistant text to stdout by default. With `--json` or `--output-format json`, stdout contains one object with `success`, `text`, and an `error` on failure. Use `--output-format stream-json` for newline-delimited text events and a final result event. Diagnostics go to stderr. Approval requests that need an interactive decision are denied. Explicit `--approval` and `--full-auto` use the existing trust presets.
+The headless command accepts a prompt, piped UTF-8 input, or both. It streams assistant text to stdout by default. With `--json` or `--output-format json`, stdout contains one object with `success`, `text`, and an `error` on failure. Use `--output-format stream-json` for newline-delimited text events and a final result event. Diagnostics go to stderr. Headless runs use the saved approval policy unless you pass `--approval` or `--full-auto`. A tool that requires interactive approval is denied in a headless run.
+
+Use `/permissions` to select and save an approval policy. These are the default decisions for ordinary operations inside the workspace.
+
+| Policy | Read files | Edit files | Shell `git status` | Other ordinary shell commands |
+| --- | --- | --- | --- | --- |
+| `suggest` | Allow | Ask | Ask | Ask |
+| `auto-edit` | Allow | Allow | Ask | Ask |
+| `on-request` | Allow | Allow | Allow | Ask |
+| `full-auto` | Allow | Allow | Allow | Allow |
+
+The default shell rules for `on-request` allow the exact commands `git status`, `git diff`, and `git log`. Selecting `full-auto` covers ordinary tool calls even in a new repository. Use `/trust` separately to enable project configuration and local services such as language servers. Explicit permission rules, dangerous-operation checks, and approvals for external files still apply.
 
 Inside Vellum, `/mode` shows the current workflow; `/orch` or Alt+0 returns to the
 personal assistant. Permissions can be set explicitly at startup. `--full-auto`

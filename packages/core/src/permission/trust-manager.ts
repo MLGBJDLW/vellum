@@ -8,8 +8,14 @@
  * @module @vellum/core/permission
  */
 
+import { type ApprovalPolicy, policyToTrustPreset } from "../agent/policies.js";
 import { TrustedFoldersManager } from "./trusted-folders.js";
-import { type PermissionConfig, resolvePermissionConfig, type TrustPreset } from "./types.js";
+import {
+  AUTO_EDIT_SHELL_RULES,
+  type PermissionConfig,
+  resolvePermissionConfig,
+  type TrustPreset,
+} from "./types.js";
 
 // ============================================
 // Types
@@ -24,6 +30,8 @@ export type TrustSource = "cli" | "env" | "config" | "default";
  * Options for TrustPresetManager initialization.
  */
 export interface TrustPresetManagerOptions {
+  /** User-selected approval policy, including its command approval behavior. */
+  approvalPolicy?: ApprovalPolicy;
   /** CLI-provided preset (highest priority) */
   cliPreset?: TrustPreset;
   /** Environment variable preset */
@@ -118,6 +126,7 @@ const TRUST_ORDER: readonly TrustPreset[] = [
  * ```
  */
 export class TrustPresetManager {
+  #approvalPolicy?: ApprovalPolicy;
   #cliPreset?: TrustPreset;
   readonly #envPreset?: TrustPreset;
   readonly #configPreset?: TrustPreset;
@@ -137,6 +146,7 @@ export class TrustPresetManager {
    * @param options - Configuration options
    */
   constructor(options: TrustPresetManagerOptions = {}) {
+    this.#approvalPolicy = options.approvalPolicy;
     this.#cliPreset = options.cliPreset;
     this.#envPreset = options.envPreset ?? this.#getEnvPreset();
     this.#configPreset = options.configPreset ?? options.config?.preset;
@@ -159,8 +169,11 @@ export class TrustPresetManager {
     let source: TrustSource;
 
     // Apply priority: CLI > env > config > default
-    if (this.#cliPreset) {
-      preset = this.#cliPreset;
+    const cliPreset = this.#approvalPolicy
+      ? policyToTrustPreset(this.#approvalPolicy)
+      : this.#cliPreset;
+    if (cliPreset) {
+      preset = cliPreset;
       source = "cli";
     } else if (this.#envPreset) {
       preset = this.#envPreset;
@@ -187,11 +200,17 @@ export class TrustPresetManager {
    * @returns Resolved permission configuration
    */
   getEffectiveConfig(): Omit<PermissionConfig, "preset"> {
-    const { preset } = this.getEffectivePreset();
+    // Explicit tool approval is independent of permission to load workspace configuration.
+    const preset = this.#approvalPolicy
+      ? policyToTrustPreset(this.#approvalPolicy)
+      : this.getEffectivePreset().preset;
 
     // Start with base config from preset
     const baseConfig: PermissionConfig = {
       ...this.#config,
+      bash:
+        this.#config?.bash ??
+        (this.#approvalPolicy === "auto-edit" ? AUTO_EDIT_SHELL_RULES : undefined),
       preset,
     };
 
@@ -200,7 +219,16 @@ export class TrustPresetManager {
   }
 
   setCliPreset(preset: TrustPreset): void {
+    this.#approvalPolicy = undefined;
     this.#cliPreset = preset;
+  }
+
+  setApprovalPolicy(policy: ApprovalPolicy): void {
+    this.#approvalPolicy = policy;
+  }
+
+  get configuredPermissions(): Readonly<PermissionConfig> | undefined {
+    return this.#config;
   }
 
   /**

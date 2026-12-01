@@ -196,6 +196,9 @@ export type PermissionDecision = "allow" | "ask" | "deny";
  * tool name, parameters, and execution context.
  */
 export interface PermissionChecker {
+  /** An approved call covers repeated checks of its identical operation and resource. */
+  readonly reuseCallApproval?: boolean;
+
   /**
    * Check if a tool execution is permitted.
    *

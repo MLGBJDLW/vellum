@@ -36,9 +36,37 @@ describe("DefaultPermissionChecker", () => {
     return vi.fn().mockResolvedValue(response);
   }
 
-  // ============================================
-  // Constructor
-  // ============================================
+  it.each([
+    ["suggest", true, ["config", "user", "user", "user", "user"]],
+    ["auto-edit", true, ["config", "config", "user", "user", "user"]],
+    ["on-request", true, ["config", "config", "config", "user", "user"]],
+    ["full-auto", true, ["config", "config", "config", "config", "user"]],
+    ["full-auto", false, ["config", "config", "config", "config", "user"]],
+  ] as const)("applies %s in a workspace with trust=%s", async (policy, trusted, expected) => {
+    const ctx = createTestContext();
+    const checker = new DefaultPermissionChecker({
+      trustManager: new TrustManager({
+        approvalPolicy: policy,
+        workspacePath: ctx.workingDir,
+        isWorkspaceTrusted: () => trusted,
+      }),
+      askHandler: createMockHandler("once"),
+    });
+    const operations = [
+      ["read_file", { path: "notes.txt" }],
+      ["write_file", { path: "notes.txt" }],
+      ["shell", { command: "git status" }],
+      ["shell", { command: "echo hello" }],
+      ["read_external_file", { path: "/external/notes.txt" }],
+    ] as const;
+    const sources = [];
+    for (const [tool, input] of operations) {
+      const result = await checker.checkPermissionWithDetails(tool, input, ctx);
+      expect(result.decision).toBe("allow");
+      sources.push(result.source);
+    }
+    expect(sources).toEqual(expected);
+  });
 
   describe("constructor", () => {
     it("should create with default components", () => {
@@ -76,6 +104,135 @@ describe("DefaultPermissionChecker", () => {
   // ============================================
 
   describe("checkPermission - config-based", () => {
+    it("distinguishes local file reads and typed Git inspection from mutations in suggest mode", async () => {
+      const askHandler = createMockHandler("once");
+      const checker = new DefaultPermissionChecker({
+        trustManager: new TrustManager({ cliPreset: "cautious" }),
+        askHandler,
+      });
+      const ctx = createTestContext();
+      for (const tool of [
+        "read_file",
+        "read_many_files",
+        "list_dir",
+        "glob",
+        "search_files",
+        "git_status",
+      ]) {
+        expect(await checker.checkPermission(tool, { path: "notes.txt" }, ctx)).toBe("allow");
+      }
+      expect(askHandler).not.toHaveBeenCalled();
+      await checker.checkPermission("apply_patch", { path: "notes.txt" }, ctx);
+      expect(askHandler).toHaveBeenCalledOnce();
+    });
+
+    it("asks for unknown tools even if workspace editing is automatic", async () => {
+      const askHandler = createMockHandler("reject");
+      const checker = new DefaultPermissionChecker({
+        trustManager: new TrustManager({ approvalPolicy: "full-auto" }),
+        askHandler,
+      });
+      for (const [name, input] of [
+        ["unregistered_action", {}],
+        ["unregistered_action", { command: "echo hi" }],
+        ["custom_http_action", { url: "https://example.org/" }],
+      ] as const) {
+        expect(await checker.checkPermission(name, input, createTestContext())).toBe("deny");
+      }
+      expect(askHandler).toHaveBeenCalledTimes(3);
+    });
+
+    it.each(["suggest", "full-auto"] as const)(
+      "classifies individual shell session and Git actions in %s",
+      async (policy) => {
+        const checker = new DefaultPermissionChecker({
+          trustManager: new TrustManager({ approvalPolicy: policy }),
+          askHandler: createMockHandler("once"),
+        });
+        const ctx = createTestContext();
+        const processId = "6948fc25-da30-42da-bc50-196b78126644";
+        const ordinaryCommand = policy === "full-auto" ? "config" : "user";
+        for (const [tool, input, source] of [
+          ["shell_session", { action: "list" }, "config"],
+          ["shell_session", { action: "poll", processId }, "config"],
+          ["shell_session", { action: "stop", processId }, ordinaryCommand],
+          ["shell_session", { action: "write", processId, data: "echo hello\n" }, ordinaryCommand],
+          ["git_branch", { action: "list" }, "config"],
+          ["git_stash", { action: "list" }, "config"],
+          ["git_branch", { action: "create", name: "topic/new" }, ordinaryCommand],
+          ["git_branch", { action: "delete", name: "topic/new" }, "user"],
+          ["git_branch", { action: "create", name: "-f" }, "user"],
+          ["git_push", { force: true }, "user"],
+        ] as const) {
+          expect(
+            (await checker.checkPermissionWithDetails(tool, input, ctx)).source,
+            JSON.stringify(input)
+          ).toBe(source);
+        }
+      }
+    );
+
+    it("preserves shell restrictions and scopes remembered stdin to the process", async () => {
+      const askHandler = createMockHandler("always");
+      const checker = new DefaultPermissionChecker({
+        trustManager: new TrustManager({
+          approvalPolicy: "full-auto",
+          config: {
+            bash: {
+              "shell_session poll *": "deny",
+              "echo hello": "ask",
+              "echo forbidden": "deny",
+              "*": "allow",
+            },
+          },
+        }),
+        askHandler,
+      });
+      const ctx = createTestContext();
+      for (const processId of ["job-one", "job-one", "job-two"]) {
+        expect(
+          await checker.checkPermission(
+            "shell_session",
+            { action: "write", processId, data: "echo hello" },
+            ctx
+          )
+        ).toBe("allow");
+      }
+      expect(askHandler).toHaveBeenCalledTimes(2);
+      expect(
+        await checker.checkPermission(
+          "shell_session",
+          { action: "poll", processId: "job-one" },
+          ctx
+        )
+      ).toBe("deny");
+      expect(
+        await checker.checkPermission(
+          "shell_session",
+          { action: "write", processId: "job-one", data: "echo forbidden" },
+          ctx
+        )
+      ).toBe("deny");
+    });
+
+    it("retains explicit file and Git restrictions and the workspace boundary for local inspections", async () => {
+      const ctx = createTestContext();
+      const checker = new DefaultPermissionChecker({
+        trustManager: new TrustManager({
+          config: { edit: "deny", bash: { "git status": "deny" } },
+        }),
+      });
+      expect(await checker.checkPermission("read_file", { path: "notes.txt" }, ctx)).toBe("deny");
+      expect(await checker.checkPermission("git_status", {}, ctx)).toBe("deny");
+      const ordinary = new DefaultPermissionChecker({ askHandler: createMockHandler("once") });
+      expect(await ordinary.checkPermission("lsp_hover", { path: "../outside.ts" }, ctx)).toBe(
+        "deny"
+      );
+      expect(
+        await ordinary.checkPermission("read_many_files", { paths: ["notes.txt", ".env"] }, ctx)
+      ).toBe("deny");
+    });
+
     it("should allow based on config", async () => {
       const trustManager = new TrustManager({
         config: { edit: "allow" },

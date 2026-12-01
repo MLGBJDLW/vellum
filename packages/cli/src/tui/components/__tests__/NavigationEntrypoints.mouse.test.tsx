@@ -138,7 +138,7 @@ describe("mode, status and sidebar entrypoints", () => {
     const content = (interactive: boolean) =>
       wrap(
         <StatusBar
-          trustMode="ask"
+          trustMode="suggest"
           effortLabel="high"
           onEffortClick={interactive ? thinking : undefined}
           onApprovalClick={interactive ? approval : undefined}
@@ -153,7 +153,7 @@ describe("mode, status and sidebar entrypoints", () => {
     expect(thinking).toHaveBeenCalledTimes(1);
     expect(approval).not.toHaveBeenCalled();
     await act(async () => {
-      click(screen, "Approval: Ask");
+      click(screen, "Approval: suggest");
     });
     expect(approval).toHaveBeenCalledTimes(1);
     await act(async () => {
@@ -161,7 +161,7 @@ describe("mode, status and sidebar entrypoints", () => {
     });
     await act(async () => {
       click(screen, "Effort: high");
-      click(screen, "Approval: Ask");
+      click(screen, "Approval: suggest");
     });
     expect(thinking).toHaveBeenCalledTimes(1);
     expect(approval).toHaveBeenCalledTimes(1);
@@ -315,7 +315,7 @@ describe("mode, status and sidebar entrypoints", () => {
           <Box flexDirection="column">
             <ModeSelector currentMode="orch" onSelect={mode} />
             <StatusBar
-              trustMode="ask"
+              trustMode="suggest"
               effortLabel="high"
               onEffortClick={thinking}
               onApprovalClick={approval}
@@ -327,7 +327,7 @@ describe("mode, status and sidebar entrypoints", () => {
       );
     });
     await act(async () => {
-      for (const label of ["[2] vibe", "Effort: high", "Approval: Ask", "[‹]", "[›]", "[×]"])
+      for (const label of ["[2] vibe", "Effort: high", "Approval: suggest", "[‹]", "[›]", "[×]"])
         click(screen, label);
     });
     for (const callback of [mode, thinking, approval, select, close])
